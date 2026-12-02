@@ -22,12 +22,38 @@ import {
   Tag,
   Copy,
   Check,
+  ExternalLink,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/client';
 import { AuditLogDbRow, AksiAudit } from '@/lib/types';
 import AuthGuard from '@/components/AuthGuard';
 import * as XLSX from 'xlsx';
 import { SkeletonTable } from '@/components/ui/GlassSkeleton';
+
+function isImageProofUrl(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:image/')) return true;
+  if (/^https?:\/\/.+/i.test(trimmed)) {
+    const lower = trimmed.split('?')[0].toLowerCase();
+    return (
+      lower.includes('/bukti-pembayaran/') ||
+      /\.(jpg|jpeg|png|webp|gif|bmp)$/i.test(lower)
+    );
+  }
+  return false;
+}
+
+function formatAuditPreviewValue(val?: string | null, field?: string | null): string {
+  if (!val) return '';
+  if (field === 'bukti_url' && isImageProofUrl(val)) {
+    const cleanPath = val.split('?')[0];
+    const parts = cleanPath.split('/');
+    return parts[parts.length - 1] || cleanPath;
+  }
+  return val.length > 40 ? `${val.substring(0, 40)}...` : val;
+}
 
 // FIX 5: Komponen Diff Table Key-Value dengan Highlight Kuning & Collapse Field Sistem
 function DiffTableViewer({
@@ -159,9 +185,14 @@ function DiffTableViewer({
     );
   }
 
+  const showProofPreview =
+    field === 'bukti_url' || isImageProofUrl(nilaiLama) || isImageProofUrl(nilaiBaru);
+  const hasOldImage = isImageProofUrl(nilaiLama);
+  const hasNewImage = isImageProofUrl(nilaiBaru);
+
   // Fallback jika bukan JSON objek ganda
   return (
-    <div className="p-3.5 bg-white/60 backdrop-blur-xs rounded-2xl border border-white/70 shadow-2xs space-y-2">
+    <div className="p-3.5 bg-white/60 backdrop-blur-xs rounded-2xl border border-white/70 shadow-2xs space-y-3">
       <div className="flex items-center justify-between">
         <span className="text-[10px] text-stone-400 font-bold uppercase">
           PERUBAHAN DATA ({field || 'General'})
@@ -175,6 +206,86 @@ function DiffTableViewer({
           <span>{copied ? 'Tersalin!' : 'Copy JSON'}</span>
         </button>
       </div>
+
+      {showProofPreview && (detail?.id_pesanan || detail?.status_pesanan || detail?.nama_file || detail?.alasan) && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded-xl bg-sky-50/80 border border-sky-200 text-[11px] text-[#0F2C59]">
+          {detail?.id_pesanan && (
+            <div>
+              <span className="font-bold text-stone-500 uppercase text-[10px] block">ID Pesanan</span>
+              <span className="font-mono font-bold">{detail.id_pesanan}</span>
+            </div>
+          )}
+          {detail?.status_pesanan && (
+            <div>
+              <span className="font-bold text-stone-500 uppercase text-[10px] block">Status Pesanan</span>
+              <span className="font-bold">{detail.status_pesanan}</span>
+            </div>
+          )}
+          {detail?.nama_file && (
+            <div className="sm:col-span-2">
+              <span className="font-bold text-stone-500 uppercase text-[10px] block">Nama File Unduhan</span>
+              <span className="font-mono break-all">{detail.nama_file}</span>
+            </div>
+          )}
+          {detail?.alasan && (
+            <div className="sm:col-span-2">
+              <span className="font-bold text-stone-500 uppercase text-[10px] block">Alasan Pembaruan</span>
+              <span>{detail.alasan}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {showProofPreview && (hasOldImage || hasNewImage) && (
+        <div className={`grid grid-cols-1 ${hasOldImage && hasNewImage ? 'sm:grid-cols-2' : ''} gap-3`}>
+          {hasOldImage && (
+            <div className="p-2.5 rounded-xl bg-rose-50/80 border border-rose-200 space-y-2">
+              <div className="text-[10px] font-bold text-rose-700 uppercase">Bukti Sebelum (Lama):</div>
+              <div className="rounded-lg bg-black/90 overflow-hidden flex items-center justify-center p-1">
+                <img
+                  src={String(nilaiLama)}
+                  alt="Bukti Lama"
+                  className="max-h-56 w-auto object-contain"
+                />
+              </div>
+              <a
+                href={String(nilaiLama)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] w-full px-3 py-2 rounded-lg bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Buka Bukti Lama</span>
+              </a>
+            </div>
+          )}
+
+          {hasNewImage && (
+            <div className="p-2.5 rounded-xl bg-blue-50/80 border border-blue-200 space-y-2">
+              <div className="text-[10px] font-bold text-blue-700 uppercase">
+                {hasOldImage ? 'Bukti Sesudah (Baru):' : 'Bukti yang Diunduh:'}
+              </div>
+              <div className="rounded-lg bg-black/90 overflow-hidden flex items-center justify-center p-1">
+                <img
+                  src={String(nilaiBaru)}
+                  alt={hasOldImage ? 'Bukti Baru' : 'Bukti Transfer'}
+                  className="max-h-56 w-auto object-contain"
+                />
+              </div>
+              <a
+                href={String(nilaiBaru)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] w-full px-3 py-2 rounded-lg bg-white hover:bg-blue-100 text-blue-800 border border-blue-300 text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>{hasOldImage ? 'Buka Bukti Baru' : 'Buka Bukti'}</span>
+              </a>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-[11px]">
         <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900">
           <div className="text-[10px] font-bold text-rose-600 uppercase mb-1">Nilai Sebelum:</div>
@@ -280,7 +391,7 @@ export default function AuditLogPage() {
         .from('audit_log')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(100);
+        .limit(300);
 
       const { data, error } = await query;
       if (!error && data) {
@@ -316,7 +427,20 @@ export default function AuditLogPage() {
       // 1. Quick Filter
       if (quickFilter === 'ABSENSI' && log.aksi !== 'TANDAI_HADIR') return false;
       if (quickFilter === 'KOREKSI' && log.aksi !== 'BATALKAN_HADIR') return false;
-      if (quickFilter === 'KUOTA' && !['VERIFIKASI_KUOTA', 'TOLAK_KUOTA', 'REFUND_KUOTA', 'KEDALUWARSA_KUOTA', 'TOGGLE_KUOTA_SWITCH'].includes(log.aksi)) return false;
+      if (
+        quickFilter === 'KUOTA' &&
+        ![
+          'VERIFIKASI_KUOTA',
+          'TOLAK_KUOTA',
+          'REFUND_KUOTA',
+          'KEDALUWARSA_KUOTA',
+          'TOGGLE_KUOTA_SWITCH',
+          'PERBARUI_BUKTI_KUOTA',
+          'UNDUH_BUKTI_KUOTA',
+          'HAPUS_KUOTA_TAMBAHAN',
+        ].includes(log.aksi)
+      )
+        return false;
       if (quickFilter === 'DATA' && !['EDIT_PESERTA', 'EDIT_TAMU', 'TAMBAH_PESERTA', 'TAMBAH_TAMU', 'HAPUS_PESERTA', 'HAPUS_TAMU'].includes(log.aksi)) return false;
 
       // 2. Filter Aksi Specific
@@ -396,9 +520,24 @@ export default function AuditLogPage() {
       case 'TOLAK_KUOTA':
       case 'REFUND_KUOTA':
       case 'KEDALUWARSA_KUOTA':
+      case 'HAPUS_KUOTA_TAMBAHAN':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-rose-100 text-rose-900 border border-rose-300">
             <XCircle className="w-3 h-3 text-rose-700" />
+            <span>{aksi}</span>
+          </span>
+        );
+      case 'PERBARUI_BUKTI_KUOTA':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300">
+            <RefreshCw className="w-3 h-3 text-amber-700" />
+            <span>{aksi}</span>
+          </span>
+        );
+      case 'UNDUH_BUKTI_KUOTA':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-900 border border-indigo-300">
+            <Download className="w-3 h-3 text-indigo-700" />
             <span>{aksi}</span>
           </span>
         );
@@ -609,6 +748,9 @@ export default function AuditLogPage() {
                 <option value="HAPUS_PESERTA">HAPUS_PESERTA</option>
                 <option value="HAPUS_TAMU">HAPUS_TAMU</option>
                 <option value="VERIFIKASI_KUOTA">VERIFIKASI_KUOTA</option>
+                <option value="PERBARUI_BUKTI_KUOTA">PERBARUI_BUKTI_KUOTA</option>
+                <option value="UNDUH_BUKTI_KUOTA">UNDUH_BUKTI_KUOTA</option>
+                <option value="HAPUS_KUOTA_TAMBAHAN">HAPUS_KUOTA_TAMBAHAN</option>
                 <option value="TOLAK_KUOTA">TOLAK_KUOTA</option>
                 <option value="TOGGLE_KUOTA_SWITCH">TOGGLE_KUOTA_SWITCH</option>
               </select>
@@ -856,11 +998,13 @@ export default function AuditLogPage() {
                             <td className="py-3 px-4 max-w-xs truncate">
                               {log.field && <span className="font-bold text-[#1D4ED8] mr-1">{log.field}:</span>}
                               {log.nilai_lama && (
-                                <span className="line-through text-rose-600 mr-1 font-mono text-[11px]">{log.nilai_lama}</span>
+                                <span className="line-through text-rose-600 mr-1 font-mono text-[11px]">
+                                  {formatAuditPreviewValue(log.nilai_lama, log.field)}
+                                </span>
                               )}
                               {log.nilai_baru && (
                                 <span className="font-bold text-blue-700 font-mono text-[11px]">
-                                  {log.nilai_baru.length > 40 ? log.nilai_baru.substring(0, 40) + '...' : log.nilai_baru}
+                                  {formatAuditPreviewValue(log.nilai_baru, log.field)}
                                 </span>
                               )}
                               {!log.field && !log.nilai_lama && !log.nilai_baru && (

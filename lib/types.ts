@@ -475,7 +475,10 @@ export type AksiAudit =
   | 'VERIFIKASI_KUOTA'
   | 'TOLAK_KUOTA'
   | 'REFUND_KUOTA'
-  | 'TOGGLE_KUOTA_SWITCH';
+  | 'TOGGLE_KUOTA_SWITCH'
+  | 'PERBARUI_BUKTI_KUOTA'
+  | 'UNDUH_BUKTI_KUOTA'
+  | 'HAPUS_KUOTA_TAMBAHAN';
 
 export interface AuditLogDbRow {
   id?: number;

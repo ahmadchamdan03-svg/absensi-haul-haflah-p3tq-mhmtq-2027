@@ -20,6 +20,48 @@ const isBatalStatus = (status?: string | null): boolean => {
   return s.startsWith('BATAL') || s === 'DITOLAK' || s === 'REFUND';
 };
 
+export interface PreviewBuktiModalData {
+  url: string;
+  title: string;
+  orderId: string;
+  kodeSantri: string;
+  namaSantri: string;
+  namaWali: string;
+  status: string;
+}
+
+function buildDownloadFilename(data: PreviewBuktiModalData, blobType?: string): string {
+  const sanitizePart = (val: string, fallback: string) => {
+    const cleaned = (val || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    return cleaned || fallback;
+  };
+
+  const safeKode = sanitizePart(data.kodeSantri, 'SANTRI');
+  const safeNama = sanitizePart(data.namaSantri, 'BUKTI');
+  const safeOrder = sanitizePart(data.orderId, 'ORDER');
+
+  let ext = '';
+  const urlPath = (data.url || '').split('?')[0];
+  const dotIdx = urlPath.lastIndexOf('.');
+  if (dotIdx !== -1) {
+    const candidate = urlPath.slice(dotIdx + 1).toLowerCase();
+    if (/^[a-z0-9]{2,5}$/.test(candidate)) {
+      ext = candidate;
+    }
+  }
+  if (!ext && blobType) {
+    if (blobType.includes('png')) ext = 'png';
+    else if (blobType.includes('webp')) ext = 'webp';
+    else if (blobType.includes('jpeg') || blobType.includes('jpg')) ext = 'jpg';
+  }
+
+  return `${safeKode}__${safeNama}__${safeOrder}.${ext || 'jpg'}`;
+}
+
 export function useVerifikasiData() {
   // State Data dari Supabase
   const [pembelianList, setPembelianList] = useState<any[]>([]);
@@ -28,8 +70,10 @@ export function useVerifikasiData() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [statusMsg, setStatusMsg] = useState<{ tipe: 'success' | 'error'; text: string } | null>(null);
-  const [previewBuktiModal, setPreviewBuktiModal] = useState<{ url: string; title: string } | null>(null);
+  const [previewBuktiModal, setPreviewBuktiModal] = useState<PreviewBuktiModalData | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isUpdatingProof, setIsUpdatingProof] = useState(false);
+  const [isDownloadingProof, setIsDownloadingProof] = useState(false);
 
   // Filter & Search State
   const [filterStatus, setFilterStatus] = useState<'SEMUA' | 'MENUNGGU' | 'DIVERIFIKASI' | 'BATAL'>('MENUNGGU');
@@ -460,6 +504,141 @@ export function useVerifikasiData() {
     }
   };
 
+  // 5. Handler Unduh Bukti Transfer + Catat ke Audit Log
+  const handleDownloadBuktiOrder = async (data: PreviewBuktiModalData) => {
+    if (!data?.url) return;
+    setIsDownloadingProof(true);
+    let filename = buildDownloadFilename(data);
+
+    try {
+      const response = await fetch(data.url);
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const blob = await response.blob();
+      filename = buildDownloadFilename(data, blob.type);
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (err) {
+      console.warn('Direct blob download failed, falling back to storage download URL:', err);
+      const fallbackUrl = `${data.url}${data.url.includes('?') ? '&' : '?'}download=${encodeURIComponent(filename)}`;
+      window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+    } finally {
+      setIsDownloadingProof(false);
+    }
+
+    fetch('/api/verifikasi', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'log_download_proof',
+        targetId: data.orderId,
+        bukti_url: data.url,
+        kodeSantri: data.kodeSantri,
+        namaSantri: data.namaSantri,
+        namaWali: data.namaWali,
+        statusPesanan: data.status,
+        namaFile: filename,
+      }),
+    }).catch((err) => console.warn('Gagal mencatat audit unduh bukti:', err));
+  };
+
+  // 6. Handler Perbarui Bukti Transfer oleh Panitia (Tanpa Mengubah Status/Kuota)
+  const handleUpdateBuktiOrder = async (
+    data: PreviewBuktiModalData,
+    file: File,
+    catatan?: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!data?.orderId) {
+      return { ok: false, error: 'ID pesanan tidak ditemukan.' };
+    }
+    if (!file || !file.type.startsWith('image/')) {
+      return { ok: false, error: 'Format file tidak didukung. Harap pilih gambar (JPG/PNG/WebP).' };
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      return { ok: false, error: 'Ukuran file maksimal 10 MB.' };
+    }
+
+    setIsUpdatingProof(true);
+    try {
+      const rawExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+      const fileExt = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : 'jpg';
+      const fileName = `bukti_${data.orderId}_${Date.now()}.${fileExt}`;
+
+      // Upload sebagai file baru (upsert: false) agar bukti lama di Storage tetap utuh untuk jejak audit
+      const { data: uploadData, error: uploadErr } = await supabase.storage
+        .from('bukti-pembayaran')
+        .upload(fileName, file, {
+          upsert: false,
+          contentType: file.type || 'image/jpeg',
+        });
+
+      if (uploadErr || !uploadData) {
+        return {
+          ok: false,
+          error: `Gagal mengunggah file baru: ${uploadErr?.message || 'Storage error'}`,
+        };
+      }
+
+      const { data: urlData } = supabase.storage.from('bukti-pembayaran').getPublicUrl(fileName);
+      const publicUrl = urlData.publicUrl;
+
+      const res = await fetch('/api/verifikasi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_proof_admin',
+          targetId: data.orderId,
+          bukti_url: publicUrl,
+          namaSantri: data.namaSantri,
+          catatan: catatan || '',
+        }),
+      });
+      const resJson = await res.json();
+
+      if (!res.ok || !resJson.ok) {
+        return {
+          ok: false,
+          error: resJson.error || 'Gagal menyimpan pembaruan bukti transfer.',
+        };
+      }
+
+      const nextUploadedAt = resJson.uploaded_at || new Date().toISOString();
+
+      setPreviewBuktiModal((prev) =>
+        prev && prev.orderId === data.orderId ? { ...prev, url: publicUrl } : prev
+      );
+
+      setPembelianList((prev) =>
+        prev.map((row) =>
+          (row.id_pesanan || row.id) === data.orderId
+            ? { ...row, bukti_url: publicUrl, uploaded_at: nextUploadedAt, updated_at: nextUploadedAt }
+            : row
+        )
+      );
+
+      setStatusMsg({
+        tipe: 'success',
+        text: `Bukti transfer ${data.orderId} (${data.namaSantri}) berhasil diperbarui dan dicatat di Audit Log.`,
+      });
+
+      return { ok: true };
+    } catch (err: any) {
+      return {
+        ok: false,
+        error: err?.message || 'Terjadi kesalahan saat memperbarui bukti transfer.',
+      };
+    } finally {
+      setIsUpdatingProof(false);
+    }
+  };
+
   return {
     pembelianList,
     loadingData,
@@ -469,6 +648,8 @@ export function useVerifikasiData() {
     previewBuktiModal,
     setPreviewBuktiModal,
     isProcessing,
+    isUpdatingProof,
+    isDownloadingProof,
     filterStatus,
     setFilterStatus,
     searchQuery,
@@ -507,5 +688,7 @@ export function useVerifikasiData() {
     handleVerifikasiOrder,
     handleTolakOrder,
     handleSubmitTambahManual,
+    handleDownloadBuktiOrder,
+    handleUpdateBuktiOrder,
   };
 }

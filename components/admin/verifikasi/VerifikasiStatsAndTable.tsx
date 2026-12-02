@@ -17,6 +17,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { SkeletonTableRow } from '@/components/ui/GlassSkeleton';
+import type { PreviewBuktiModalData } from '@/lib/hooks/useVerifikasiData';
 
 export function VerifikasiHeaderAndStats({
   setShowAddManualModal,
@@ -197,7 +198,7 @@ export function VerifikasiOrdersTable({
   loadingData: boolean;
   filteredOrders: any[];
   santriMap: Map<string, any>;
-  setPreviewBuktiModal: (val: { url: string; title: string } | null) => void;
+  setPreviewBuktiModal: (val: PreviewBuktiModalData | null) => void;
   isProcessing: boolean;
   handleVerifikasiOrder: (order: any) => void;
   handleTolakOrder: (order: any) => void;
@@ -377,7 +378,12 @@ export function VerifikasiOrdersTable({
                             onClick={() =>
                               setPreviewBuktiModal({
                                 url: order.bukti_url || order.buktiUrl,
-                                title: `Bukti Transfer - ${orderId} (${order.nama_wali || 'Wali'})`,
+                                title: `Bukti Transfer - ${orderId} (${order.nama_wali || santri?.nama_wali || 'Wali'})`,
+                                orderId,
+                                kodeSantri: order.kode_santri || '',
+                                namaSantri: santri?.nama || order.kode_santri || 'Santri',
+                                namaWali: order.nama_wali || santri?.nama_wali || 'Wali Santri',
+                                status: order.status || '',
                               })
                             }
                             className="inline-flex items-center space-x-1 px-2 py-1 rounded-xl bg-sky-50 text-sky-800 hover:bg-sky-100 font-bold text-[11px] border border-sky-300 transition-colors shadow-xs cursor-pointer"

@@ -281,6 +281,158 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // ACTION: UPDATE PROOF ADMIN (Panitia memperbarui bukti transfer tanpa mengubah status/kuota)
+    if (action === 'update_proof_admin') {
+      const { targetId, bukti_url, namaSantri, catatan } = body;
+      if (!targetId || !bukti_url) {
+        return NextResponse.json(
+          { ok: false, error: 'ID pesanan dan URL bukti baru wajib disertakan.' },
+          { status: 400 }
+        );
+      }
+
+      let { data: orderRow, error: orderFetchErr } = await supabaseServer
+        .from('pembelian_kuota')
+        .select('id, id_pesanan, kode_santri, nama_wali, status, bukti_url')
+        .eq('id_pesanan', targetId)
+        .maybeSingle();
+
+      if (!orderRow && !orderFetchErr) {
+        const fallbackRes = await supabaseServer
+          .from('pembelian_kuota')
+          .select('id, id_pesanan, kode_santri, nama_wali, status, bukti_url')
+          .eq('id', targetId)
+          .maybeSingle();
+        orderRow = fallbackRes.data;
+        orderFetchErr = fallbackRes.error;
+      }
+
+      if (orderFetchErr) {
+        return NextResponse.json(
+          { ok: false, error: `Gagal memuat pesanan: ${orderFetchErr.message}` },
+          { status: 500 }
+        );
+      }
+
+      if (!orderRow) {
+        return NextResponse.json(
+          { ok: false, error: `Pesanan ${targetId} tidak ditemukan.` },
+          { status: 404 }
+        );
+      }
+
+      const oldBuktiUrl = orderRow.bukti_url || null;
+
+      // Hanya perbarui bukti_url, uploaded_at, dan updated_at; status, verified_at, dan kuota tidak disentuh
+      const { error: updateErr } = await supabaseServer
+        .from('pembelian_kuota')
+        .update({
+          bukti_url,
+          uploaded_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq('id', orderRow.id);
+
+      if (updateErr) {
+        return NextResponse.json(
+          { ok: false, error: `Gagal memperbarui bukti transfer: ${updateErr.message}` },
+          { status: 500 }
+        );
+      }
+
+      let resolvedNamaSantri = typeof namaSantri === 'string' ? namaSantri.trim() : '';
+      if (!resolvedNamaSantri && orderRow.kode_santri) {
+        const { data: santriRow } = await supabaseServer
+          .from('peserta_santri')
+          .select('nama')
+          .eq('kode', orderRow.kode_santri)
+          .maybeSingle();
+        resolvedNamaSantri = santriRow?.nama || '';
+      }
+
+      const idPesananLabel = orderRow.id_pesanan || orderRow.id || targetId;
+      const cleanCatatan = typeof catatan === 'string' ? catatan.trim() : '';
+      const { error: auditErr } = await supabaseServer.from('audit_log').insert({
+        panitia_id: 'ADMIN_VERIFIKASI',
+        panitia_role: role,
+        aksi: 'PERBARUI_BUKTI_KUOTA',
+        tabel: 'pembelian_kuota',
+        kode: orderRow.kode_santri || null,
+        nama: resolvedNamaSantri || orderRow.nama_wali || orderRow.kode_santri || null,
+        field: 'bukti_url',
+        nilai_lama: oldBuktiUrl,
+        nilai_baru: bukti_url,
+        detail: {
+          id_pesanan: idPesananLabel,
+          kode_santri: orderRow.kode_santri || null,
+          nama_santri: resolvedNamaSantri || null,
+          nama_wali: orderRow.nama_wali || null,
+          status_pesanan: orderRow.status || null,
+          bukti_lama: oldBuktiUrl,
+          bukti_baru: bukti_url,
+          alasan: cleanCatatan || null,
+        },
+        catatan: cleanCatatan
+          ? `Perbarui bukti transfer ${idPesananLabel} (${orderRow.status}): ${cleanCatatan}`
+          : `Perbarui bukti transfer ${idPesananLabel} oleh panitia (status tetap ${orderRow.status})`,
+        user_agent: req.headers.get('user-agent') || null,
+        created_at: nowIso,
+      });
+      if (auditErr) {
+        console.error('[API Verifikasi] Gagal mencatat audit PERBARUI_BUKTI_KUOTA:', auditErr);
+      }
+
+      return NextResponse.json({
+        ok: true,
+        id_pesanan: idPesananLabel,
+        bukti_lama: oldBuktiUrl,
+        bukti_baru: bukti_url,
+        uploaded_at: nowIso,
+        pesan: `Bukti transfer pesanan ${idPesananLabel} berhasil diperbarui.`,
+      });
+    }
+
+    // ACTION: LOG DOWNLOAD PROOF (Mencatat unduhan bukti transfer ke Audit Log)
+    if (action === 'log_download_proof') {
+      const { targetId, bukti_url, kodeSantri, namaSantri, namaWali, statusPesanan, namaFile } = body;
+      if (!targetId || !bukti_url) {
+        return NextResponse.json(
+          { ok: false, error: 'ID pesanan dan URL bukti wajib disertakan.' },
+          { status: 400 }
+        );
+      }
+
+      const { error: auditErr } = await supabaseServer.from('audit_log').insert({
+        panitia_id: 'ADMIN_VERIFIKASI',
+        panitia_role: role,
+        aksi: 'UNDUH_BUKTI_KUOTA',
+        tabel: 'pembelian_kuota',
+        kode: kodeSantri || null,
+        nama: namaSantri || namaWali || kodeSantri || null,
+        field: 'bukti_url',
+        nilai_lama: null,
+        nilai_baru: bukti_url,
+        detail: {
+          id_pesanan: targetId,
+          kode_santri: kodeSantri || null,
+          nama_santri: namaSantri || null,
+          nama_wali: namaWali || null,
+          status_pesanan: statusPesanan || null,
+          nama_file: namaFile || null,
+          bukti_url,
+        },
+        catatan: namaFile ? `Unduh bukti transfer ${targetId} (${namaFile})` : `Unduh bukti transfer ${targetId}`,
+        user_agent: req.headers.get('user-agent') || null,
+        created_at: nowIso,
+      });
+
+      if (auditErr) {
+        console.error('[API Verifikasi] Gagal mencatat audit UNDUH_BUKTI_KUOTA:', auditErr);
+      }
+
+      return NextResponse.json({ ok: true });
+    }
+
     return NextResponse.json({ ok: false, error: 'Action tidak dikenal.' }, { status: 400 });
   } catch (err: any) {
     console.error('[API Verifikasi] Fatal error:', err);

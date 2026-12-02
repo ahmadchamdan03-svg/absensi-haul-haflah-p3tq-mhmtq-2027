@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Check,
   CreditCard,
@@ -9,11 +9,18 @@ import {
   Banknote,
   Loader2,
   ExternalLink,
+  Download,
+  Upload,
 } from 'lucide-react';
+import type { PreviewBuktiModalData } from '@/lib/hooks/useVerifikasiData';
 
 export function VerifikasiModals({
   previewBuktiModal,
   setPreviewBuktiModal,
+  isUpdatingProof,
+  isDownloadingProof,
+  handleDownloadBuktiOrder,
+  handleUpdateBuktiOrder,
   showAddManualModal,
   setShowAddManualModal,
   handleSubmitTambahManual,
@@ -33,8 +40,16 @@ export function VerifikasiModals({
   setManualKirimWa,
   isSubmittingManual,
 }: {
-  previewBuktiModal: { url: string; title: string } | null;
-  setPreviewBuktiModal: (val: { url: string; title: string } | null) => void;
+  previewBuktiModal: PreviewBuktiModalData | null;
+  setPreviewBuktiModal: (val: PreviewBuktiModalData | null) => void;
+  isUpdatingProof: boolean;
+  isDownloadingProof: boolean;
+  handleDownloadBuktiOrder: (data: PreviewBuktiModalData) => void;
+  handleUpdateBuktiOrder: (
+    data: PreviewBuktiModalData,
+    file: File,
+    catatan?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   showAddManualModal: boolean;
   setShowAddManualModal: (val: boolean) => void;
   handleSubmitTambahManual: (e: React.FormEvent) => void;
@@ -54,43 +69,260 @@ export function VerifikasiModals({
   setManualKirimWa: (val: boolean) => void;
   isSubmittingManual: boolean;
 }) {
+  const [isReplacingProof, setIsReplacingProof] = useState(false);
+  const [replacementFile, setReplacementFile] = useState<File | null>(null);
+  const [replacementPreviewUrl, setReplacementPreviewUrl] = useState<string | null>(null);
+  const [replacementNote, setReplacementNote] = useState('');
+  const [replacementError, setReplacementError] = useState<string | null>(null);
+  const [replacementSuccess, setReplacementSuccess] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const resetReplacementForm = () => {
+    setIsReplacingProof(false);
+    setReplacementFile(null);
+    setReplacementPreviewUrl(null);
+    setReplacementNote('');
+    setReplacementError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  useEffect(() => {
+    resetReplacementForm();
+    setReplacementSuccess(null);
+  }, [previewBuktiModal?.orderId]);
+
+  useEffect(() => {
+    return () => {
+      if (replacementPreviewUrl) {
+        URL.revokeObjectURL(replacementPreviewUrl);
+      }
+    };
+  }, [replacementPreviewUrl]);
+
+  useEffect(() => {
+    if (!previewBuktiModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isUpdatingProof) {
+        setPreviewBuktiModal(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [previewBuktiModal, isUpdatingProof, setPreviewBuktiModal]);
+
+  const handleSelectReplacementFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    setReplacementError(null);
+    setReplacementSuccess(null);
+    if (!file) {
+      setReplacementFile(null);
+      setReplacementPreviewUrl(null);
+      return;
+    }
+    if (!file.type.startsWith('image/')) {
+      setReplacementError('Format file tidak didukung. Harap pilih gambar (JPG, PNG, atau WebP).');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setReplacementError('Ukuran file terlalu besar (maksimal 10 MB).');
+      e.target.value = '';
+      return;
+    }
+    if (replacementPreviewUrl) {
+      URL.revokeObjectURL(replacementPreviewUrl);
+    }
+    setReplacementFile(file);
+    setReplacementPreviewUrl(URL.createObjectURL(file));
+  };
+
+  const handleSubmitReplacement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!previewBuktiModal || !replacementFile) return;
+    setReplacementError(null);
+    setReplacementSuccess(null);
+
+    const res = await handleUpdateBuktiOrder(previewBuktiModal, replacementFile, replacementNote);
+    if (!res.ok) {
+      setReplacementError(res.error || 'Gagal memperbarui bukti transfer.');
+      return;
+    }
+
+    resetReplacementForm();
+    setReplacementSuccess('Bukti transfer berhasil diperbarui dan dicatat di Audit Log.');
+  };
+
   return (
     <>
       {/* MODAL PREVIEW BUKTI TRANSFER */}
       {previewBuktiModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs animate-in fade-in"
-          onClick={() => setPreviewBuktiModal(null)}
+          onClick={() => {
+            if (!isUpdatingProof) setPreviewBuktiModal(null);
+          }}
         >
           <div
-            className="relative max-w-2xl w-full bg-stone-900 rounded-3xl p-4 border border-stone-700 shadow-2xl space-y-3"
+            className="relative max-w-2xl w-full max-h-[92dvh] overflow-y-auto bg-stone-900 rounded-3xl p-4 border border-stone-700 shadow-2xl space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between text-white border-b border-stone-800 pb-3 px-1">
-              <h3 className="font-serif font-bold text-sm truncate">{previewBuktiModal.title}</h3>
+            <div className="flex items-start justify-between gap-3 text-white border-b border-stone-800 pb-3 px-1">
+              <div className="min-w-0">
+                <h3 className="font-serif font-bold text-sm truncate">{previewBuktiModal.title}</h3>
+                <p className="text-[11px] text-stone-400 truncate mt-0.5">
+                  Kode: {previewBuktiModal.kodeSantri || '-'} · Santri: {previewBuktiModal.namaSantri} · Status:{' '}
+                  {previewBuktiModal.status || '-'}
+                </p>
+              </div>
               <button
                 type="button"
+                disabled={isUpdatingProof}
                 onClick={() => setPreviewBuktiModal(null)}
-                className="w-8 h-8 rounded-full bg-stone-800 hover:bg-stone-700 text-white flex items-center justify-center transition-colors cursor-pointer"
+                aria-label="Tutup pratinjau bukti"
+                className="w-9 h-9 shrink-0 rounded-full bg-stone-800 hover:bg-stone-700 disabled:opacity-50 text-white flex items-center justify-center transition-colors cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            <div className="overflow-hidden rounded-2xl bg-black flex items-center justify-center max-h-[75vh]">
+            <div className="overflow-hidden rounded-2xl bg-black flex items-center justify-center max-h-[60vh]">
               <img
                 src={previewBuktiModal.url}
                 alt="Bukti Transfer"
-                className="max-h-[75vh] w-auto object-contain mx-auto"
+                className="max-h-[60vh] w-auto object-contain mx-auto"
               />
             </div>
 
-            <div className="flex justify-end pt-1">
+            {replacementSuccess && (
+              <div className="p-3 rounded-xl bg-blue-950/80 border border-blue-700 text-blue-100 text-xs font-semibold flex items-center gap-2">
+                <Check className="w-4 h-4 text-blue-300 shrink-0" />
+                <span>{replacementSuccess}</span>
+              </div>
+            )}
+
+            {isReplacingProof && (
+              <form
+                onSubmit={handleSubmitReplacement}
+                className="p-3.5 rounded-2xl bg-stone-800/90 border border-stone-700 space-y-3 text-xs text-stone-100"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-amber-200">Unggah Bukti Transfer Pengganti</span>
+                  <span className="text-[11px] text-stone-400">JPG / PNG / WebP (Maks 10 MB)</span>
+                </div>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleSelectReplacementFile}
+                  disabled={isUpdatingProof}
+                  className="block w-full text-xs text-stone-200 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-amber-600 file:text-white hover:file:bg-amber-500 file:cursor-pointer cursor-pointer"
+                />
+
+                {replacementPreviewUrl && (
+                  <div className="rounded-xl bg-black/70 border border-stone-700 p-2 flex items-center justify-center max-h-40 overflow-hidden">
+                    <img
+                      src={replacementPreviewUrl}
+                      alt="Pratinjau bukti baru"
+                      className="max-h-36 w-auto object-contain"
+                    />
+                  </div>
+                )}
+
+                <input
+                  type="text"
+                  value={replacementNote}
+                  onChange={(e) => setReplacementNote(e.target.value)}
+                  disabled={isUpdatingProof}
+                  placeholder="Alasan penggantian bukti, mis. wali salah unggah (opsional)"
+                  className="w-full px-3 py-2.5 rounded-xl bg-stone-900 border border-stone-700 text-stone-100 placeholder:text-stone-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                />
+
+                <p className="text-[11px] text-stone-400">
+                  Bukti lama tetap tersimpan di Audit Log dan status pesanan ({previewBuktiModal.status || '-'}) tidak berubah.
+                </p>
+
+                {replacementError && (
+                  <div className="p-2.5 rounded-xl bg-rose-950/80 border border-rose-700 text-rose-200 text-xs font-semibold">
+                    {replacementError}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={isUpdatingProof}
+                    onClick={resetReplacementForm}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-stone-700 hover:bg-stone-600 disabled:opacity-50 text-stone-100 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!replacementFile || isUpdatingProof}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center space-x-1.5 transition-colors cursor-pointer"
+                  >
+                    {isUpdatingProof ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Menyimpan...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4" />
+                        <span>Simpan Bukti Baru</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isUpdatingProof}
+                onClick={() => {
+                  setReplacementError(null);
+                  setReplacementSuccess(null);
+                  setIsReplacingProof((prev) => !prev);
+                }}
+                className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 transition-colors cursor-pointer disabled:opacity-50 ${
+                  isReplacingProof
+                    ? 'bg-stone-700 hover:bg-stone-600 text-white'
+                    : 'bg-amber-600 hover:bg-amber-500 text-white'
+                }`}
+              >
+                <Upload className="w-4 h-4" />
+                <span>Perbarui Bukti</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isDownloadingProof || isUpdatingProof}
+                onClick={() => handleDownloadBuktiOrder(previewBuktiModal)}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-50 text-white border border-stone-600 text-xs font-bold inline-flex items-center space-x-1.5 transition-colors cursor-pointer"
+              >
+                {isDownloadingProof ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Mengunduh...</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-4 h-4" />
+                    <span>Download</span>
+                  </>
+                )}
+              </button>
+
               <a
                 href={previewBuktiModal.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-4 py-2 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-bold inline-flex items-center space-x-1.5 transition-colors"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-bold inline-flex items-center space-x-1.5 transition-colors"
               >
                 <ExternalLink className="w-4 h-4" />
                 <span>Buka Gambar Ukuran Penuh</span>

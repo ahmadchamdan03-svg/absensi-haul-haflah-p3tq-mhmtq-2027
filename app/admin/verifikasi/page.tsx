@@ -18,6 +18,8 @@ export default function VerifikasiPage() {
     previewBuktiModal,
     setPreviewBuktiModal,
     isProcessing,
+    isUpdatingProof,
+    isDownloadingProof,
     filterStatus,
     setFilterStatus,
     searchQuery,
@@ -51,6 +53,8 @@ export default function VerifikasiPage() {
     handleVerifikasiOrder,
     handleTolakOrder,
     handleSubmitTambahManual,
+    handleDownloadBuktiOrder,
+    handleUpdateBuktiOrder,
   } = useVerifikasiData();
 
   return (
@@ -90,6 +94,10 @@ export default function VerifikasiPage() {
         <VerifikasiModals
           previewBuktiModal={previewBuktiModal}
           setPreviewBuktiModal={setPreviewBuktiModal}
+          isUpdatingProof={isUpdatingProof}
+          isDownloadingProof={isDownloadingProof}
+          handleDownloadBuktiOrder={handleDownloadBuktiOrder}
+          handleUpdateBuktiOrder={handleUpdateBuktiOrder}
           showAddManualModal={showAddManualModal}
           setShowAddManualModal={setShowAddManualModal}
           handleSubmitTambahManual={handleSubmitTambahManual}
