@@ -333,42 +333,21 @@ export default function RekonPage() {
         }
       }
 
-      // Fix 7 & 14: Sinkronisasi pengurangan kuota_tambahan ke pembelian_kuota & audit_log
+      // Sinkronisasi pengurangan kuota_tambahan ke pembelian_kuota secara aman & parsial via Server API
       if (isSantri && beforeData && payload.kuota_tambahan < Number(beforeData.kuota_tambahan || 0)) {
         const pengurangan = Number(beforeData.kuota_tambahan || 0) - payload.kuota_tambahan;
-        let sisaKurang = pengurangan;
-
-        const { data: activePurchases } = await supabase
-          .from('pembelian_kuota')
-          .select('*')
-          .eq('kode_santri', editingItem.kode)
-          .eq('status', 'DIVERIFIKASI')
-          .order('created_at', { ascending: false });
-
-        if (activePurchases && activePurchases.length > 0) {
-          for (const purchase of activePurchases) {
-            if (sisaKurang <= 0) break;
-            const jKursi = Number(purchase.jumlah_kursi || 0);
-            await supabase
-              .from('pembelian_kuota')
-              .update({ status: 'DIHAPUS', updated_at: new Date().toISOString() })
-              .eq('id', purchase.id);
-
-            await logAudit({
-              panitia_id: 'PANITIA_REKONSILIASI',
-              panitia_role: 'PENERIMA_TAMU',
-              aksi: 'HAPUS_KUOTA_TAMBAHAN',
-              tabel: 'pembelian_kuota',
-              kode: editingItem.kode,
-              nama: editingItem.nama,
-              field: 'status',
-              nilai_lama: 'DIVERIFIKASI',
-              nilai_baru: 'DIHAPUS',
-              catatan: `Pengurangan kuota tambahan via Rekonsiliasi (Order: ${purchase.id_pesanan || purchase.id}, -${jKursi} kursi)`,
-            });
-
-            sisaKurang -= jKursi;
-          }
+        const syncRes = await fetch('/api/verifikasi', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'sync_rekon_reduction',
+            kodeSantri: editingItem.kode,
+            pengurangan,
+          }),
+        });
+        const syncJson = await syncRes.json().catch(() => null);
+        if (!syncRes.ok || !syncJson?.ok) {
+          console.warn('Peringatan sinkronisasi pembelian_kuota dari Rekonsiliasi:', syncJson?.error);
         }
       }
 

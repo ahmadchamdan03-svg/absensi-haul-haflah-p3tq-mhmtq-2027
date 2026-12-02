@@ -11,8 +11,13 @@ import {
   ExternalLink,
   Download,
   Upload,
+  SlidersHorizontal,
+  Ban,
+  HandCoins,
+  XCircle,
 } from 'lucide-react';
 import type { PreviewBuktiModalData } from '@/lib/hooks/useVerifikasiData';
+import { HARGA_KURSI_TAMBAHAN } from '@/lib/kuota-config';
 
 export function VerifikasiModals({
   previewBuktiModal,
@@ -21,6 +26,25 @@ export function VerifikasiModals({
   isDownloadingProof,
   handleDownloadBuktiOrder,
   handleUpdateBuktiOrder,
+  showPaguModal,
+  setShowPaguModal,
+  paguTotal,
+  paguTerjual,
+  paguDikunci,
+  isSavingPagu,
+  handleUpdatePaguGlobal,
+  rejectTargetOrder,
+  setRejectTargetOrder,
+  isProcessing,
+  handleTolakOrder,
+  cancelVerifiedTargetOrder,
+  setCancelVerifiedTargetOrder,
+  isCancellingVerified,
+  handleCancelVerifiedOrder,
+  completeRefundTargetOrder,
+  setCompleteRefundTargetOrder,
+  isCompletingRefund,
+  handleCompleteRefundOrder,
   showAddManualModal,
   setShowAddManualModal,
   handleSubmitTambahManual,
@@ -50,6 +74,36 @@ export function VerifikasiModals({
     file: File,
     catatan?: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  showPaguModal: boolean;
+  setShowPaguModal: (val: boolean) => void;
+  paguTotal: number;
+  paguTerjual: number;
+  paguDikunci: number;
+  isSavingPagu: boolean;
+  handleUpdatePaguGlobal: (newPagu: number) => Promise<{ ok: boolean; error?: string }>;
+  rejectTargetOrder: any | null;
+  setRejectTargetOrder: (val: any | null) => void;
+  isProcessing: boolean;
+  handleTolakOrder: (item: any, alasan?: string) => Promise<{ ok: boolean; error?: string }>;
+  cancelVerifiedTargetOrder: any | null;
+  setCancelVerifiedTargetOrder: (val: any | null) => void;
+  isCancellingVerified: boolean;
+  handleCancelVerifiedOrder: (params: {
+    order: any;
+    jumlahBatal: number;
+    kategoriBatal: 'REFUND_WALI' | 'KOREKSI_DUPLIKAT';
+    alasan: string;
+    kirimWa: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  completeRefundTargetOrder: any | null;
+  setCompleteRefundTargetOrder: (val: any | null) => void;
+  isCompletingRefund: boolean;
+  handleCompleteRefundOrder: (params: {
+    order: any;
+    refundCatatan: string;
+    refundBuktiFile: File | null;
+    kirimWa: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
   showAddManualModal: boolean;
   setShowAddManualModal: (val: boolean) => void;
   handleSubmitTambahManual: (e: React.FormEvent) => void;
@@ -76,6 +130,71 @@ export function VerifikasiModals({
   const [replacementError, setReplacementError] = useState<string | null>(null);
   const [replacementSuccess, setReplacementSuccess] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // State Modal Pagu
+  const [paguInput, setPaguInput] = useState<string>(String(paguTotal));
+  const [paguError, setPaguError] = useState<string | null>(null);
+
+  // State Modal Tolak
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectError, setRejectError] = useState<string | null>(null);
+
+  // State Modal Batalkan Terverifikasi
+  const [cancelJumlah, setCancelJumlah] = useState(1);
+  const [cancelKategori, setCancelKategori] = useState<'REFUND_WALI' | 'KOREKSI_DUPLIKAT'>('REFUND_WALI');
+  const [cancelAlasan, setCancelAlasan] = useState('');
+  const [cancelKirimWa, setCancelKirimWa] = useState(true);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+
+  // State Modal Selesaikan Refund Hari-H
+  const [refundCatatan, setRefundCatatan] = useState('');
+  const [refundBuktiFile, setRefundBuktiFile] = useState<File | null>(null);
+  const [refundBuktiPreviewUrl, setRefundBuktiPreviewUrl] = useState<string | null>(null);
+  const [refundKirimWa, setRefundKirimWa] = useState(true);
+  const [refundError, setRefundError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (showPaguModal) {
+      setPaguInput(String(paguTotal));
+      setPaguError(null);
+    }
+  }, [showPaguModal, paguTotal]);
+
+  useEffect(() => {
+    if (rejectTargetOrder) {
+      setRejectReason('');
+      setRejectError(null);
+    }
+  }, [rejectTargetOrder]);
+
+  useEffect(() => {
+    if (cancelVerifiedTargetOrder) {
+      const totalKursi = Number(cancelVerifiedTargetOrder.jumlah_kursi || 1);
+      setCancelJumlah(totalKursi);
+      setCancelKategori('REFUND_WALI');
+      setCancelAlasan('');
+      setCancelKirimWa(true);
+      setCancelError(null);
+    }
+  }, [cancelVerifiedTargetOrder]);
+
+  useEffect(() => {
+    if (completeRefundTargetOrder) {
+      setRefundCatatan('');
+      setRefundBuktiFile(null);
+      setRefundBuktiPreviewUrl(null);
+      setRefundKirimWa(true);
+      setRefundError(null);
+    }
+  }, [completeRefundTargetOrder]);
+
+  useEffect(() => {
+    return () => {
+      if (refundBuktiPreviewUrl) {
+        URL.revokeObjectURL(refundBuktiPreviewUrl);
+      }
+    };
+  }, [refundBuktiPreviewUrl]);
 
   const resetReplacementForm = () => {
     setIsReplacingProof(false);
@@ -521,6 +640,610 @@ export function VerifikasiModals({
                     <>
                       <Check className="w-4 h-4 text-amber-200" />
                       <span>Simpan Transaksi</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL ATUR PAGU KUOTA TAMBAHAN */}
+      {showPaguModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in"
+          onClick={() => {
+            if (!isSavingPagu) setShowPaguModal(false);
+          }}
+        >
+          <div
+            className="bg-white/95 backdrop-blur-xl rounded-3xl max-w-md w-full p-6 sm:p-7 shadow-2xl border border-white/80 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div className="flex items-center space-x-2">
+                <div className="w-9 h-9 rounded-xl bg-sky-100 border border-sky-300 text-[#0F2C59] flex items-center justify-center">
+                  <SlidersHorizontal className="w-4 h-4 text-[#1D4ED8]" />
+                </div>
+                <div>
+                  <h4 className="font-serif font-black text-base text-[#0F2C59]">
+                    Atur Batas Pagu Kuota Tambahan
+                  </h4>
+                  <p className="text-[11px] text-stone-500">
+                    Saat ini terverifikasi {paguTerjual} kursi &amp; dikunci {paguDikunci} kursi
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingPagu}
+                onClick={() => setShowPaguModal(false)}
+                aria-label="Tutup modal pagu"
+                className="w-9 h-9 rounded-full hover:bg-stone-100 text-stone-500 hover:text-stone-800 flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setPaguError(null);
+                const parsed = Number(paguInput);
+                if (!Number.isInteger(parsed) || parsed < 0 || parsed > 5000) {
+                  setPaguError('Masukkan angka bulat antara 0 sampai 5000.');
+                  return;
+                }
+                const res = await handleUpdatePaguGlobal(parsed);
+                if (!res.ok) {
+                  setPaguError(res.error || 'Gagal memperbarui pagu.');
+                  return;
+                }
+                setShowPaguModal(false);
+              }}
+              className="space-y-4 text-xs"
+            >
+              <div className="space-y-1.5">
+                <label className="font-bold text-[#0F2C59] block">Jumlah Pagu Total (Kursi):</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={5000}
+                  step={1}
+                  value={paguInput}
+                  onChange={(e) => setPaguInput(e.target.value)}
+                  disabled={isSavingPagu}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] focus:bg-white text-base font-mono font-bold text-[#0F2C59] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-bold text-stone-500 block">Pilihan Cepat:</span>
+                <div className="grid grid-cols-4 gap-2">
+                  {[100, 300, 400, 500].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={isSavingPagu}
+                      onClick={() => setPaguInput(String(preset))}
+                      className={`min-h-[44px] rounded-xl border font-mono font-bold text-xs cursor-pointer transition-colors ${
+                        Number(paguInput) === preset
+                          ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
+                          : 'bg-white hover:bg-[#F0F9FF] text-[#0F2C59] border-[#BAE6FD]'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {Number.isFinite(Number(paguInput)) && Number(paguInput) < paguTerjual + paguDikunci && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold">
+                  Perhatian: Nilai ({Number(paguInput)}) lebih kecil dari kursi terisi saat ini ({paguTerjual + paguDikunci}).
+                  Pesanan yang sudah ada tidak terhapus, tetapi pembelian baru otomatis ditutup (Kuota Habis).
+                </div>
+              )}
+
+              {paguError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">
+                  {paguError}
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isSavingPagu}
+                  onClick={() => setShowPaguModal(false)}
+                  className="min-h-[44px] flex-1 py-2.5 rounded-2xl border border-[#BAE6FD] text-stone-600 hover:bg-[#F0F9FF] font-bold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingPagu}
+                  className="min-h-[44px] flex-1 py-2.5 rounded-2xl bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:opacity-50 text-white font-bold inline-flex items-center justify-center space-x-1.5 cursor-pointer"
+                >
+                  {isSavingPagu ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Menyimpan...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Simpan Pagu</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL TOLAK PESANAN (DENGAN ALASAN) */}
+      {rejectTargetOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in"
+          onClick={() => {
+            if (!isProcessing) setRejectTargetOrder(null);
+          }}
+        >
+          <div
+            className="bg-white/95 backdrop-blur-xl rounded-3xl max-w-md w-full p-6 sm:p-7 shadow-2xl border border-white/80 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div className="flex items-center space-x-2">
+                <div className="w-9 h-9 rounded-xl bg-rose-100 border border-rose-200 text-rose-700 flex items-center justify-center">
+                  <XCircle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="font-serif font-black text-base text-[#0F2C59]">
+                    Tolak Pesanan {rejectTargetOrder.id_pesanan || rejectTargetOrder.id}
+                  </h4>
+                  <p className="text-[11px] text-stone-500">
+                    {rejectTargetOrder.nama_wali || 'Wali Santri'} ({rejectTargetOrder.jumlah_kursi} kursi)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={() => setRejectTargetOrder(null)}
+                aria-label="Tutup modal penolakan"
+                className="w-9 h-9 rounded-full hover:bg-stone-100 text-stone-500 flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setRejectError(null);
+                const res = await handleTolakOrder(rejectTargetOrder, rejectReason);
+                if (!res.ok) {
+                  setRejectError(res.error || 'Gagal menolak pesanan.');
+                  return;
+                }
+                setRejectTargetOrder(null);
+              }}
+              className="space-y-3 text-xs"
+            >
+              <div className="space-y-1.5">
+                <span className="font-bold text-stone-600 block">Alasan Cepat:</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'Bukti transfer tidak terbaca / buram',
+                    'Nominal transfer tidak sesuai tagihan',
+                    'Bukti transfer duplikat dengan pesanan lain',
+                    'Gambar yang diunggah bukan bukti transfer',
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setRejectReason(preset)}
+                      className="px-2.5 py-1.5 rounded-xl bg-stone-100 hover:bg-rose-50 text-stone-700 hover:text-rose-800 border border-stone-200 text-[11px] font-semibold cursor-pointer"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-bold text-[#0F2C59] block">Alasan Penolakan (dikirim ke WA wali):</label>
+                <textarea
+                  rows={2}
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  disabled={isProcessing}
+                  placeholder="Tulis alasan penolakan (opsional)..."
+                  className="w-full px-3 py-2 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] focus:bg-white text-stone-800 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+
+              {rejectError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+                  {rejectError}
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isProcessing}
+                  onClick={() => setRejectTargetOrder(null)}
+                  className="min-h-[44px] flex-1 py-2.5 rounded-2xl border border-stone-300 text-stone-700 hover:bg-stone-100 font-bold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isProcessing}
+                  className="min-h-[44px] flex-1 py-2.5 rounded-2xl bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white font-bold inline-flex items-center justify-center space-x-1.5 cursor-pointer"
+                >
+                  {isProcessing ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Memproses...</span>
+                    </>
+                  ) : (
+                    <span>Tolak &amp; Kirim WA</span>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL BATALKAN / KURANGI SEBAGIAN KUOTA TERVERIFIKASI */}
+      {cancelVerifiedTargetOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in"
+          onClick={() => {
+            if (!isCancellingVerified) setCancelVerifiedTargetOrder(null);
+          }}
+        >
+          <div
+            className="bg-white/95 backdrop-blur-xl rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-6 sm:p-7 shadow-2xl border border-white/80 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div className="flex items-center space-x-2">
+                <div className="w-9 h-9 rounded-xl bg-rose-100 border border-rose-200 text-rose-700 flex items-center justify-center">
+                  <Ban className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="font-serif font-black text-base text-[#0F2C59]">
+                    Batalkan / Kurangi Kuota
+                  </h4>
+                  <p className="text-[11px] text-stone-500">
+                    {cancelVerifiedTargetOrder.id_pesanan || cancelVerifiedTargetOrder.id} ·{' '}
+                    {cancelVerifiedTargetOrder.nama_wali || 'Wali Santri'} ({cancelVerifiedTargetOrder.jumlah_kursi} kursi)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isCancellingVerified}
+                onClick={() => setCancelVerifiedTargetOrder(null)}
+                aria-label="Tutup modal pembatalan kuota"
+                className="w-9 h-9 rounded-full hover:bg-stone-100 text-stone-500 flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setCancelError(null);
+                if (!cancelAlasan.trim()) {
+                  setCancelError('Alasan pembatalan wajib diisi.');
+                  return;
+                }
+                const res = await handleCancelVerifiedOrder({
+                  order: cancelVerifiedTargetOrder,
+                  jumlahBatal: cancelJumlah,
+                  kategoriBatal: cancelKategori,
+                  alasan: cancelAlasan.trim(),
+                  kirimWa: cancelKirimWa,
+                });
+                if (!res.ok) {
+                  setCancelError(res.error || 'Gagal memproses pembatalan.');
+                  return;
+                }
+                setCancelVerifiedTargetOrder(null);
+              }}
+              className="space-y-3.5 text-xs"
+            >
+              {Number(cancelVerifiedTargetOrder.jumlah_kursi || 1) > 1 && (
+                <div className="p-3 rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] space-y-2">
+                  <span className="font-bold text-[#0F2C59] block">Jumlah Kursi yang Dibatalkan:</span>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center space-x-2">
+                      <button
+                        type="button"
+                        disabled={cancelJumlah <= 1 || isCancellingVerified}
+                        onClick={() => setCancelJumlah((v) => Math.max(1, v - 1))}
+                        className="w-10 h-10 rounded-xl bg-white border border-[#BAE6FD] font-bold cursor-pointer disabled:opacity-40"
+                      >
+                        −
+                      </button>
+                      <span className="font-mono font-black text-base w-8 text-center text-[#0F2C59]">
+                        {cancelJumlah}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={
+                          cancelJumlah >= Number(cancelVerifiedTargetOrder.jumlah_kursi || 1) ||
+                          isCancellingVerified
+                        }
+                        onClick={() =>
+                          setCancelJumlah((v) =>
+                            Math.min(Number(cancelVerifiedTargetOrder.jumlah_kursi || 1), v + 1)
+                          )
+                        }
+                        className="w-10 h-10 rounded-xl bg-[#1D4ED8] text-white font-bold cursor-pointer disabled:opacity-40"
+                      >
+                        +
+                      </button>
+                    </div>
+                    <span className="text-[11px] font-semibold text-stone-600">
+                      {cancelJumlah < Number(cancelVerifiedTargetOrder.jumlah_kursi || 1)
+                        ? `Batal sebagian (sisa ${
+                            Number(cancelVerifiedTargetOrder.jumlah_kursi || 1) - cancelJumlah
+                          } kursi tetap aktif)`
+                        : 'Batalkan seluruh pesanan'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="font-bold text-[#0F2C59] block">Kategori Pembatalan:</label>
+                <div className="grid grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    disabled={isCancellingVerified}
+                    onClick={() => setCancelKategori('REFUND_WALI')}
+                    className={`min-h-[44px] p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      cancelKategori === 'REFUND_WALI'
+                        ? 'bg-amber-50 border-amber-500 text-amber-950 font-bold'
+                        : 'bg-white border-stone-200 text-stone-700'
+                    }`}
+                  >
+                    <div>Permintaan Wali (Perlu Refund Hari-H)</div>
+                    <div className="text-[11px] font-normal text-stone-600 mt-0.5">
+                      Masuk antrean Refund Hari-H: Rp{' '}
+                      {(cancelJumlah * HARGA_KURSI_TAMBAHAN).toLocaleString('id-ID')}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isCancellingVerified}
+                    onClick={() => setCancelKategori('KOREKSI_DUPLIKAT')}
+                    className={`min-h-[44px] p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      cancelKategori === 'KOREKSI_DUPLIKAT'
+                        ? 'bg-rose-50 border-rose-500 text-rose-950 font-bold'
+                        : 'bg-white border-stone-200 text-stone-700'
+                    }`}
+                  >
+                    <div>Koreksi Panitia / Bukti Duplikat (Tanpa Refund)</div>
+                    <div className="text-[11px] font-normal text-stone-600 mt-0.5">
+                      Kuota ditarik tanpa pencairan dana (Rp 0)
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-bold text-[#0F2C59] block">Alasan Pembatalan (Wajib):</label>
+                <textarea
+                  rows={2}
+                  value={cancelAlasan}
+                  onChange={(e) => setCancelAlasan(e.target.value)}
+                  disabled={isCancellingVerified}
+                  placeholder="Contoh: Wali membatalkan 1 kursi, refund diambil di Hari-H"
+                  className="w-full px-3 py-2 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] focus:bg-white text-stone-800 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+
+              <label className="flex items-center space-x-2 cursor-pointer font-semibold text-[#0F2C59]">
+                <input
+                  type="checkbox"
+                  checked={cancelKirimWa}
+                  onChange={(e) => setCancelKirimWa(e.target.checked)}
+                  className="rounded border-[#BAE6FD] text-[#1D4ED8] w-4 h-4"
+                />
+                <span>Kirim notifikasi WhatsApp ke Wali Santri</span>
+              </label>
+
+              {cancelError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+                  {cancelError}
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isCancellingVerified}
+                  onClick={() => setCancelVerifiedTargetOrder(null)}
+                  className="min-h-[44px] flex-1 py-2.5 rounded-2xl border border-stone-300 text-stone-700 hover:bg-stone-100 font-bold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCancellingVerified}
+                  className="min-h-[44px] flex-1 py-2.5 rounded-2xl bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white font-bold inline-flex items-center justify-center space-x-1.5 cursor-pointer"
+                >
+                  {isCancellingVerified ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Memproses...</span>
+                    </>
+                  ) : (
+                    <span>Proses Pembatalan</span>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL SELESAIKAN REFUND HARI-H */}
+      {completeRefundTargetOrder && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in"
+          onClick={() => {
+            if (!isCompletingRefund) setCompleteRefundTargetOrder(null);
+          }}
+        >
+          <div
+            className="bg-white/95 backdrop-blur-xl rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-6 sm:p-7 shadow-2xl border border-white/80 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div className="flex items-center space-x-2">
+                <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-300 text-amber-800 flex items-center justify-center">
+                  <HandCoins className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="font-serif font-black text-base text-[#0F2C59]">
+                    Selesaikan Refund Hari-H
+                  </h4>
+                  <p className="text-[11px] text-stone-500">
+                    {completeRefundTargetOrder.id_pesanan || completeRefundTargetOrder.id} ·{' '}
+                    {completeRefundTargetOrder.nama_wali || 'Wali Santri'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isCompletingRefund}
+                onClick={() => setCompleteRefundTargetOrder(null)}
+                aria-label="Tutup modal selesaikan refund"
+                className="w-9 h-9 rounded-full hover:bg-stone-100 text-stone-500 flex items-center justify-center cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setRefundError(null);
+                const res = await handleCompleteRefundOrder({
+                  order: completeRefundTargetOrder,
+                  refundCatatan,
+                  refundBuktiFile,
+                  kirimWa: refundKirimWa,
+                });
+                if (!res.ok) {
+                  setRefundError(res.error || 'Gagal menandai refund selesai.');
+                  return;
+                }
+                setCompleteRefundTargetOrder(null);
+              }}
+              className="space-y-3.5 text-xs"
+            >
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between">
+                <span className="font-bold text-amber-950">Nominal Refund Hari-H:</span>
+                <span className="font-serif font-black text-base text-amber-900">
+                  Rp{' '}
+                  {Number(
+                    completeRefundTargetOrder.refund_nominal ??
+                      completeRefundTargetOrder.total_bayar ??
+                      Number(completeRefundTargetOrder.jumlah_kursi || 1) * HARGA_KURSI_TAMBAHAN
+                  ).toLocaleString('id-ID')}
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-bold text-[#0F2C59] block">Catatan Penyerahan / Nama Penerima:</label>
+                <input
+                  type="text"
+                  value={refundCatatan}
+                  onChange={(e) => setRefundCatatan(e.target.value)}
+                  disabled={isCompletingRefund}
+                  placeholder="Contoh: Diserahkan tunai di Sekretariat kepada wali"
+                  className="w-full px-3 py-2.5 rounded-xl border border-[#BAE6FD] bg-[#F0F9FF] focus:bg-white text-stone-800 focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="font-bold text-[#0F2C59] block">Foto Bukti Serah Terima / Transfer (Opsional):</label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={isCompletingRefund}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    if (refundBuktiPreviewUrl) URL.revokeObjectURL(refundBuktiPreviewUrl);
+                    setRefundBuktiFile(f);
+                    setRefundBuktiPreviewUrl(f ? URL.createObjectURL(f) : null);
+                  }}
+                  className="block w-full text-xs text-stone-700 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-amber-600 file:text-white hover:file:bg-amber-500 cursor-pointer"
+                />
+                {refundBuktiPreviewUrl && (
+                  <div className="rounded-xl bg-black/85 p-2 flex items-center justify-center max-h-36 overflow-hidden">
+                    <img
+                      src={refundBuktiPreviewUrl}
+                      alt="Pratinjau bukti refund"
+                      className="max-h-32 w-auto object-contain"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <label className="flex items-center space-x-2 cursor-pointer font-semibold text-[#0F2C59]">
+                <input
+                  type="checkbox"
+                  checked={refundKirimWa}
+                  onChange={(e) => setRefundKirimWa(e.target.checked)}
+                  className="rounded border-[#BAE6FD] text-[#1D4ED8] w-4 h-4"
+                />
+                <span>Kirim notifikasi WA bahwa refund sudah diserahkan</span>
+              </label>
+
+              {refundError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">
+                  {refundError}
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isCompletingRefund}
+                  onClick={() => setCompleteRefundTargetOrder(null)}
+                  className="min-h-[44px] flex-1 py-2.5 rounded-2xl border border-stone-300 text-stone-700 hover:bg-stone-100 font-bold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCompletingRefund}
+                  className="min-h-[44px] flex-1 py-2.5 rounded-2xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white font-bold inline-flex items-center justify-center space-x-1.5 cursor-pointer"
+                >
+                  {isCompletingRefund ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Menyimpan...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Tandai Refund Selesai</span>
                     </>
                   )}
                 </button>

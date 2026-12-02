@@ -16,10 +16,22 @@ import { fileToBase64, buildBeliKuotaWaUrl } from '@/components/public/beli/type
 import BeliKuotaHeaderAndInfo from '@/components/public/beli/BeliKuotaHeaderAndInfo';
 import BeliActiveOrderCard from '@/components/public/beli/BeliActiveOrderCard';
 import {
+  ACTIVE_ORDER_STATUSES,
+  DEFAULT_PAGU_KUOTA,
+  PAGU_CONFIG_KEY,
+  SWITCH_CONFIG_KEY,
+  computePaguStats,
+  isOrderPendingActive,
+  parsePaguFromConfig,
+  parseSwitchFromConfig,
+  triggerClientExpireCheck,
+} from '@/lib/kuota-config';
+import {
   BeliClosedNotice,
   BeliPaguHabisNotice,
   BeliOrderForm,
   BeliVerifiedHistory,
+  BeliCancelledHistory,
   BeliFooter,
   BeliFullImageModal,
   BeliOrderLockedModal,
@@ -36,7 +48,8 @@ export default function BeliKuotaPage() {
   const [loadingSantri, setLoadingSantri] = useState(true);
 
   const [kuotaSwitchAktif, setKuotaSwitchAktif] = useState<boolean>(true);
-  const [totalDiverifikasiGlobal, setTotalDiverifikasiGlobal] = useState<number>(0);
+  const [paguTotal, setPaguTotal] = useState<number>(DEFAULT_PAGU_KUOTA);
+  const [totalTerisiGlobal, setTotalTerisiGlobal] = useState<number>(0);
   const [loadingControl, setLoadingControl] = useState<boolean>(true);
 
   // Fitur A: Transaksi list per santri
@@ -46,6 +59,7 @@ export default function BeliKuotaPage() {
   // Form State
   const [jumlahBeli, setJumlahBeli] = useState(1);
   const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  const [isCancellingOrder, setIsCancellingOrder] = useState(false);
 
   // Upload State (Fitur B: Ganti Bukti)
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -59,139 +73,181 @@ export default function BeliKuotaPage() {
   const [statusMsg, setStatusMsg] = useState<{ tipe: 'success' | 'error'; text: string } | null>(null);
   const [lockedOrderModal, setLockedOrderModal] = useState<BeliLockedOrderInfo | null>(null);
   const [copiedRekening, setCopiedRekening] = useState(false);
-
-
-
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const expiredOrderIdsRef = useRef<Set<string>>(new Set());
 
-  // 1. Fetch Data Santri dari Supabase peserta_santri
-  const fetchSantri = useCallback(async () => {
-    try {
-      setLoadingSantri(true);
-      let { data, error } = await supabase
-        .from('peserta_santri')
-        .select('*')
-        .eq('kode', kodeSantri)
-        .maybeSingle();
+  // 1. Fetch Data Santri dari Supabase peserta_santri (loading full screen hanya saat initial mount)
+  const fetchSantri = useCallback(
+    async (isInitial = false) => {
+      try {
+        if (isInitial) {
+          setLoadingSantri(true);
+        }
+        let { data, error } = await supabase
+          .from('peserta_santri')
+          .select('*')
+          .eq('kode', kodeSantri)
+          .maybeSingle();
 
-      // Fallback: toleransi ambiguitas 0/O dan 1/I pada kode acak (mis. SH80X7 -> SH8OX7)
-      if (!data && !error) {
-        const variants = getAmbiguousKodeVariants(kodeSantri);
-        if (variants.length > 1) {
-          const fallback = await supabase
-            .from('peserta_santri')
-            .select('*')
-            .in('kode', variants)
-            .limit(1)
-            .maybeSingle();
-          data = fallback.data;
-          error = fallback.error;
+        // Fallback: toleransi ambiguitas 0/O dan 1/I pada kode acak (mis. SH80X7 -> SH8OX7)
+        if (!data && !error) {
+          const variants = getAmbiguousKodeVariants(kodeSantri);
+          if (variants.length > 1) {
+            const fallback = await supabase
+              .from('peserta_santri')
+              .select('*')
+              .in('kode', variants)
+              .limit(1)
+              .maybeSingle();
+            data = fallback.data;
+            error = fallback.error;
+          }
+        }
+
+        if (data && !error) {
+          setSantri(data);
+        } else if (isInitial) {
+          setSantri(null);
+        }
+      } catch (e) {
+        console.warn('Error fetching peserta_santri:', e);
+        if (isInitial) setSantri(null);
+      } finally {
+        if (isInitial) {
+          setLoadingSantri(false);
         }
       }
-
-      if (data && !error) {
-        setSantri(data);
-      } else {
-        setSantri(null);
-      }
-    } catch (e) {
-      console.warn('Error fetching peserta_santri:', e);
-      setSantri(null);
-    } finally {
-      setLoadingSantri(false);
-    }
-  }, [kodeSantri]);
+    },
+    [kodeSantri]
+  );
 
   useEffect(() => {
-    fetchSantri();
+    void fetchSantri(true);
   }, [fetchSantri]);
 
-  // 2. Fetch Control Status (Switch & Sisa Pagu Global)
-  const fetchControl = useCallback(async () => {
+  // 2. Fetch Control Status (Switch, Pagu Dinamis, & Sisa Bebas Global)
+  const fetchControl = useCallback(async (isInitial = false) => {
     try {
-      setLoadingControl(true);
-      const { data: configData } = await supabase
-        .from('konfigurasi_sistem')
-        .select('value')
-        .eq('key', 'kuota_tambahan_status')
-        .maybeSingle();
-
-      if (configData && configData.value) {
-        let isAktif = false;
-        if (typeof configData.value === 'object' && configData.value !== null) {
-          isAktif = Boolean(configData.value.aktif);
-        } else if (typeof configData.value === 'string') {
-          isAktif = configData.value === 'true' || configData.value === 'TRUE';
-        } else if (typeof configData.value === 'boolean') {
-          isAktif = configData.value;
-        }
-        setKuotaSwitchAktif(isAktif);
-      } else {
-        setKuotaSwitchAktif(false);
+      if (isInitial) {
+        setLoadingControl(true);
       }
+      const { data: configRows } = await supabase
+        .from('konfigurasi_sistem')
+        .select('key, value')
+        .in('key', [SWITCH_CONFIG_KEY, PAGU_CONFIG_KEY]);
+
+      const switchRow = (configRows || []).find((r: any) => r.key === SWITCH_CONFIG_KEY);
+      const paguRow = (configRows || []).find((r: any) => r.key === PAGU_CONFIG_KEY);
+
+      const nextAktif = switchRow ? parseSwitchFromConfig(switchRow.value) : false;
+      const nextPagu = paguRow ? parsePaguFromConfig(paguRow.value) : DEFAULT_PAGU_KUOTA;
+      setKuotaSwitchAktif(nextAktif);
+      setPaguTotal(nextPagu);
 
       const { data: pembelianData } = await supabase
         .from('pembelian_kuota')
-        .select('jumlah_kursi, status')
-        .in('status', ['DIVERIFIKASI', 'DITERIMA']);
+        .select('jumlah_kursi, status, bukti_url, uploaded_at, locked_until, created_at')
+        .in('status', [...ACTIVE_ORDER_STATUSES]);
 
       if (pembelianData) {
-        const sumDiverifikasi = pembelianData.reduce((acc: number, p: any) => {
-          return acc + Number(p.jumlah_kursi || p.jumlah || 0);
-        }, 0);
-        setTotalDiverifikasiGlobal(sumDiverifikasi);
+        const stats = computePaguStats(pembelianData, nextPagu);
+        setTotalTerisiGlobal(stats.totalTerisi);
       }
     } catch (e) {
       console.warn('Error fetching control status:', e);
     } finally {
-      setLoadingControl(false);
+      if (isInitial) {
+        setLoadingControl(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchControl();
+    let isCancelled = false;
+    let controlTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleControl = () => {
+      if (controlTimer) clearTimeout(controlTimer);
+      controlTimer = setTimeout(() => {
+        if (!isCancelled) void fetchControl(false);
+      }, 350);
+    };
+
+    void fetchControl(true);
+    // Pemicu on-demand sekali saat halaman dibuka (cooldown 60 detik, bukan di callback Realtime)
+    void triggerClientExpireCheck();
 
     const channel = supabase
       .channel(`beli_kuota_control_${kodeSantri}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'konfigurasi_sistem' }, () => {
-        fetchControl();
+        scheduleControl();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pembelian_kuota' }, () => {
-        fetchControl();
+        scheduleControl();
       })
       .subscribe();
 
     return () => {
+      isCancelled = true;
+      if (controlTimer) clearTimeout(controlTimer);
       supabase.removeChannel(channel);
     };
   }, [kodeSantri, fetchControl]);
 
   // 3. Fetch All Orders untuk Santri Ini (Fitur A)
-  // Gunakan kode santri hasil resolusi database (mis. SH8OX7) agar tidak meleset bila URL memakai varian ambigu.
   const kodeAktif: string = santri?.kode || kodeSantri;
-  const fetchAllOrders = useCallback(async () => {
-    try {
-      setLoadingOrders(true);
-      const { data, error } = await supabase
-        .from('pembelian_kuota')
-        .select('*')
-        .eq('kode_santri', kodeAktif)
-        .order('created_at', { ascending: false });
+  const fetchAllOrders = useCallback(
+    async (isInitial = false) => {
+      try {
+        if (isInitial) {
+          setLoadingOrders(true);
+        }
+        const { data, error } = await supabase
+          .from('pembelian_kuota')
+          .select('*')
+          .eq('kode_santri', kodeAktif)
+          .order('created_at', { ascending: false });
 
-      if (data && !error) {
-        setAllOrders(data);
-      } else {
-        setAllOrders([]);
+        if (data && !error) {
+          setAllOrders(data);
+        } else if (isInitial) {
+          setAllOrders([]);
+        }
+      } catch (e) {
+        console.warn('Error fetching all orders for santri:', e);
+      } finally {
+        if (isInitial) {
+          setLoadingOrders(false);
+        }
       }
-    } catch (e) {
-      console.warn('Error fetching all orders for santri:', e);
-    } finally {
-      setLoadingOrders(false);
-    }
-  }, [kodeAktif]);
+    },
+    [kodeAktif]
+  );
 
   useEffect(() => {
-    fetchAllOrders();
+    let isCancelled = false;
+    let ordersTimer: ReturnType<typeof setTimeout> | null = null;
+    let santriTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastVisibleAt = 0;
+
+    const scheduleOrdersRefresh = () => {
+      if (ordersTimer) clearTimeout(ordersTimer);
+      ordersTimer = setTimeout(() => {
+        if (!isCancelled) {
+          void fetchAllOrders(false);
+          void fetchSantri(false);
+        }
+      }, 350);
+    };
+
+    const scheduleSantriRefresh = () => {
+      if (santriTimer) clearTimeout(santriTimer);
+      santriTimer = setTimeout(() => {
+        if (!isCancelled) void fetchSantri(false);
+      }, 350);
+    };
+
+    void fetchAllOrders(true);
 
     const channel = supabase
       .channel(`all_orders_realtime_${kodeAktif}`)
@@ -199,39 +255,135 @@ export default function BeliKuotaPage() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'pembelian_kuota', filter: `kode_santri=eq.${kodeAktif}` },
         () => {
-          fetchAllOrders();
+          scheduleOrdersRefresh();
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'peserta_santri', filter: `kode=eq.${kodeAktif}` },
+        () => {
+          scheduleSantriRefresh();
         }
       )
       .subscribe();
 
+    const handleVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastVisibleAt < 5000) return;
+      lastVisibleAt = now;
+      void fetchAllOrders(false);
+      void fetchSantri(false);
+      void fetchControl(false);
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
+      isCancelled = true;
+      if (ordersTimer) clearTimeout(ordersTimer);
+      if (santriTimer) clearTimeout(santriTimer);
+      document.removeEventListener('visibilitychange', handleVisibility);
       supabase.removeChannel(channel);
     };
-  }, [kodeAktif, fetchAllOrders]);
+  }, [kodeAktif, fetchAllOrders, fetchSantri, fetchControl]);
 
   // Refresh All Data handler
   const handleRefreshAll = async () => {
     setIsRefreshing(true);
     try {
-      await Promise.all([fetchSantri(), fetchControl(), fetchAllOrders()]);
+      await triggerClientExpireCheck({ force: true });
+      await Promise.all([fetchSantri(false), fetchControl(false), fetchAllOrders(false)]);
     } finally {
       setIsRefreshing(false);
     }
   };
 
   // Perhitungan Fitur A: Total Kuota & Deteksi Order Aktif Pending
-  // Fix 7 & 14: Kuota tambahan mengacu langsung ke peserta_santri.kuota_tambahan
   const totalVerifiedExtraSeats = Number(santri?.kuota_tambahan || 0);
   const verifiedOrders = allOrders.filter((o) => o.status === 'DIVERIFIKASI' || o.status === 'DITERIMA');
+  const cancelledOrders = allOrders.filter((o) => {
+    const s = String(o.status || '').toUpperCase();
+    return (
+      s.startsWith('BATAL') ||
+      s === 'DITOLAK' ||
+      s === 'KEDALUWARSA' ||
+      s === 'REFUND' ||
+      s === 'DIHAPUS' ||
+      (s === 'MENUNGGU_PEMBAYARAN' && !isOrderPendingActive(o))
+    );
+  });
   const totalVerifiedTxCount = verifiedOrders.length;
 
   const kuotaDasar = santri ? calculateKuotaDasarSantri(santri.kategori_utama, santri.sub_kategori) : 2;
   const totalKuotaAkhir = kuotaDasar + totalVerifiedExtraSeats;
 
-  // Active Pending Order yang memblokir pembuatan order baru
-  const activePendingOrder = allOrders.find(
-    (o) => o.status === 'MENUNGGU_PEMBAYARAN' || o.status === 'MENUNGGU_VERIFIKASI'
+  // Active Pending Order yang masih berlaku (bila > 6 jam tanpa bukti, tidak lagi memblokir)
+  const activePendingOrder = allOrders.find((o) => isOrderPendingActive(o));
+
+  const sisaPaguGlobal = Math.max(0, paguTotal - totalTerisiGlobal);
+
+  // Auto-penyesuaian pilihan jika sisa kuota tiba-tiba turun di bawah pilihan wali saat ini
+  useEffect(() => {
+    if (sisaPaguGlobal > 0 && jumlahBeli > sisaPaguGlobal) {
+      setJumlahBeli(sisaPaguGlobal);
+      setStatusMsg({
+        tipe: 'error',
+        text: `Sisa kuota baru saja berkurang menjadi ${sisaPaguGlobal} kursi. Jumlah pilihan Anda disesuaikan otomatis.`,
+      });
+    }
+  }, [sisaPaguGlobal, jumlahBeli]);
+
+  // Handler saat timer 6 jam tepat habis (dijamin terpicu maksimal 1x per ID pesanan)
+  const handleTimerExpire = useCallback(
+    async (orderId: string) => {
+      if (!orderId || expiredOrderIdsRef.current.has(orderId)) return;
+      expiredOrderIdsRef.current.add(orderId);
+      await triggerClientExpireCheck({ force: true });
+      await Promise.all([fetchAllOrders(false), fetchControl(false)]);
+    },
+    [fetchAllOrders, fetchControl]
   );
+
+  // Handler Batal Mandiri oleh Wali sebelum unggah bukti transfer
+  const handleCancelOwnOrder = async () => {
+    if (!activePendingOrder || !santri) return;
+    const orderId = String(activePendingOrder.id_pesanan || activePendingOrder.id || '');
+    setIsCancellingOrder(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/verifikasi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'cancel_public',
+          id_pesanan: orderId,
+          kode_santri: kodeAktif,
+        }),
+      });
+      const resJson = await res.json();
+      if (!res.ok || !resJson.ok) {
+        setStatusMsg({
+          tipe: 'error',
+          text: resJson.error || 'Pesanan tidak dapat dibatalkan.',
+        });
+        await Promise.all([fetchAllOrders(false), fetchControl(false)]);
+        return;
+      }
+
+      setStatusMsg({
+        tipe: 'success',
+        text: `Pesanan ${orderId} telah dibatalkan. Silakan buat pesanan baru jika masih membutuhkan kuota tambahan.`,
+      });
+      await Promise.all([fetchAllOrders(false), fetchControl(false)]);
+    } catch (e: any) {
+      setStatusMsg({
+        tipe: 'error',
+        text: `Gagal membatalkan pesanan: ${e?.message || e}`,
+      });
+    } finally {
+      setIsCancellingOrder(false);
+    }
+  };
 
 
 
@@ -317,17 +469,24 @@ export default function BeliKuotaPage() {
       const resJson = await res.json();
 
       if (!res.ok || !resJson.ok) {
-        console.error('Error inserting order to Supabase:', resJson.error);
-        setStatusMsg({ tipe: 'error', text: `Gagal mengunci pesanan: ${resJson.error || 'Server error'}` });
+        if (resJson?.reason === 'MELEBIHI_SISA' && Number(resJson.sisa) > 0) {
+          setJumlahBeli(Number(resJson.sisa));
+        }
+        setStatusMsg({
+          tipe: 'error',
+          text: resJson?.error || 'Gagal mengunci pesanan. Silakan coba lagi.',
+        });
+        await Promise.all([fetchControl(false), fetchAllOrders(false)]);
         return;
       }
 
-      await fetchAllOrders();
+      const finalOrder = resJson.data || newOrder;
+      await Promise.all([fetchAllOrders(false), fetchControl(false)]);
       setLockedOrderModal({
-        idPesanan: orderId,
-        jumlahKursi: jumlahBeli,
-        totalBayar,
-        lockedUntil: lockedUntil.toISOString(),
+        idPesanan: finalOrder.id_pesanan || orderId,
+        jumlahKursi: Number(finalOrder.jumlah_kursi || jumlahBeli),
+        totalBayar: Number(finalOrder.total_bayar || totalBayar),
+        lockedUntil: finalOrder.locked_until || lockedUntil.toISOString(),
       });
     } catch (e: any) {
       console.error('Exception creating order:', e);
@@ -407,7 +566,7 @@ export default function BeliKuotaPage() {
       setSelectedImage(null);
       setSelectedFileName('');
       setIsChangingProof(false);
-      void fetchAllOrders();
+      void fetchAllOrders(false);
 
       const isMobile =
         typeof navigator !== 'undefined' &&
@@ -428,7 +587,7 @@ export default function BeliKuotaPage() {
     }
   };
 
-  const sisaPaguGlobal = Math.max(0, 300 - totalDiverifikasiGlobal);
+  // Loading state di-handle pada masing-masing section di bawah
 
   // ---------------------------------------------------------------------------
   // STATE LOADING / ERROR VIEW
@@ -495,7 +654,9 @@ export default function BeliKuotaPage() {
           <BeliActiveOrderCard
             santri={santri}
             activePendingOrder={activePendingOrder}
-            fetchAllOrders={fetchAllOrders}
+            onTimerExpire={handleTimerExpire}
+            onCancelOrder={handleCancelOwnOrder}
+            isCancellingOrder={isCancellingOrder}
             copiedRekening={copiedRekening}
             onCopyRekening={handleCopyRekening}
             isChangingProof={isChangingProof}
@@ -522,6 +683,8 @@ export default function BeliKuotaPage() {
         )}
 
         <BeliVerifiedHistory verifiedOrders={verifiedOrders} />
+
+        <BeliCancelledHistory cancelledOrders={cancelledOrders} />
 
         <BeliFooter />
       </div>

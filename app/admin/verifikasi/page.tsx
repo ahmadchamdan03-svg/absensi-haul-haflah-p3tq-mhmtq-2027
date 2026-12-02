@@ -20,8 +20,22 @@ export default function VerifikasiPage() {
     isProcessing,
     isUpdatingProof,
     isDownloadingProof,
+    paguTotal,
+    showPaguModal,
+    setShowPaguModal,
+    isSavingPagu,
+    rejectTargetOrder,
+    setRejectTargetOrder,
+    cancelVerifiedTargetOrder,
+    setCancelVerifiedTargetOrder,
+    isCancellingVerified,
+    completeRefundTargetOrder,
+    setCompleteRefundTargetOrder,
+    isCompletingRefund,
     filterStatus,
     setFilterStatus,
+    onlyPendingRefundHariH,
+    setOnlyPendingRefundHariH,
     searchQuery,
     setSearchQuery,
     showAddManualModal,
@@ -42,11 +56,16 @@ export default function VerifikasiPage() {
     fetchData,
     santriMap,
     paguTerjual,
+    paguDikunci,
+    kursiMenungguVerifikasi,
+    kursiMenungguPembayaran,
     sisaPagu,
     countMenungguVerifikasi,
     countMenungguPembayaran,
     countDiverifikasi,
     countBatal,
+    countMenungguRefundHariH,
+    totalNominalRefundHariH,
     filteredOrders,
     filteredSantriList,
     selectedSantri,
@@ -55,6 +74,9 @@ export default function VerifikasiPage() {
     handleSubmitTambahManual,
     handleDownloadBuktiOrder,
     handleUpdateBuktiOrder,
+    handleUpdatePaguGlobal,
+    handleCancelVerifiedOrder,
+    handleCompleteRefundOrder,
   } = useVerifikasiData();
 
   return (
@@ -62,12 +84,23 @@ export default function VerifikasiPage() {
       <div className="w-full px-4 sm:px-5 lg:px-6 pt-5 pb-12 space-y-5">
         <VerifikasiHeaderAndStats
           setShowAddManualModal={setShowAddManualModal}
+          onOpenPaguModal={() => setShowPaguModal(true)}
+          paguTotal={paguTotal}
           paguTerjual={paguTerjual}
+          paguDikunci={paguDikunci}
           sisaPagu={sisaPagu}
           countMenungguVerifikasi={countMenungguVerifikasi}
+          kursiMenungguVerifikasi={kursiMenungguVerifikasi}
           countMenungguPembayaran={countMenungguPembayaran}
+          kursiMenungguPembayaran={kursiMenungguPembayaran}
+          countMenungguRefundHariH={countMenungguRefundHariH}
+          totalNominalRefundHariH={totalNominalRefundHariH}
+          onQuickOpenRefundHariH={() => {
+            setFilterStatus('BATAL');
+            setOnlyPendingRefundHariH(true);
+          }}
           errorMessage={errorMessage}
-          fetchData={fetchData}
+          fetchData={() => fetchData(false)}
           statusMsg={statusMsg}
           setStatusMsg={setStatusMsg}
         />
@@ -75,6 +108,10 @@ export default function VerifikasiPage() {
         <VerifikasiOrdersTable
           filterStatus={filterStatus}
           setFilterStatus={setFilterStatus}
+          onlyPendingRefundHariH={onlyPendingRefundHariH}
+          setOnlyPendingRefundHariH={setOnlyPendingRefundHariH}
+          countMenungguRefundHariH={countMenungguRefundHariH}
+          totalNominalRefundHariH={totalNominalRefundHariH}
           pembelianListLength={pembelianList.length}
           countMenungguVerifikasi={countMenungguVerifikasi}
           countMenungguPembayaran={countMenungguPembayaran}
@@ -88,7 +125,9 @@ export default function VerifikasiPage() {
           setPreviewBuktiModal={setPreviewBuktiModal}
           isProcessing={isProcessing}
           handleVerifikasiOrder={handleVerifikasiOrder}
-          handleTolakOrder={handleTolakOrder}
+          onOpenRejectModal={(order) => setRejectTargetOrder(order)}
+          onOpenCancelVerifiedModal={(order) => setCancelVerifiedTargetOrder(order)}
+          onOpenCompleteRefundModal={(order) => setCompleteRefundTargetOrder(order)}
         />
 
         <VerifikasiModals
@@ -98,6 +137,25 @@ export default function VerifikasiPage() {
           isDownloadingProof={isDownloadingProof}
           handleDownloadBuktiOrder={handleDownloadBuktiOrder}
           handleUpdateBuktiOrder={handleUpdateBuktiOrder}
+          showPaguModal={showPaguModal}
+          setShowPaguModal={setShowPaguModal}
+          paguTotal={paguTotal}
+          paguTerjual={paguTerjual}
+          paguDikunci={paguDikunci}
+          isSavingPagu={isSavingPagu}
+          handleUpdatePaguGlobal={handleUpdatePaguGlobal}
+          rejectTargetOrder={rejectTargetOrder}
+          setRejectTargetOrder={setRejectTargetOrder}
+          isProcessing={isProcessing}
+          handleTolakOrder={handleTolakOrder}
+          cancelVerifiedTargetOrder={cancelVerifiedTargetOrder}
+          setCancelVerifiedTargetOrder={setCancelVerifiedTargetOrder}
+          isCancellingVerified={isCancellingVerified}
+          handleCancelVerifiedOrder={handleCancelVerifiedOrder}
+          completeRefundTargetOrder={completeRefundTargetOrder}
+          setCompleteRefundTargetOrder={setCompleteRefundTargetOrder}
+          isCompletingRefund={isCompletingRefund}
+          handleCompleteRefundOrder={handleCompleteRefundOrder}
           showAddManualModal={showAddManualModal}
           setShowAddManualModal={setShowAddManualModal}
           handleSubmitTambahManual={handleSubmitTambahManual}

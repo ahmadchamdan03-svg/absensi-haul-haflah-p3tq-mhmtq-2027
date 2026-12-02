@@ -6,6 +6,7 @@ import Sidebar from '@/components/Sidebar';
 import TopHeader from '@/components/TopHeader';
 import { getActiveRole, AppRole } from '@/lib/auth-roles';
 import { supabase } from '@/lib/supabase/client';
+import { triggerClientExpireCheck } from '@/lib/kuota-config';
 import GlobalWAWorker from '@/components/admin/whatsapp/GlobalWAWorker';
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
@@ -102,6 +103,18 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     pathname.startsWith('/dasbor') ||
     pathname.startsWith('/penerima-tamu') ||
     pathname.startsWith('/pimpinan');
+
+  // Sweep ringan pesanan > 6 jam tanpa bukti saat panel admin terbuka (tanpa cron Vercel)
+  useEffect(() => {
+    if (!isAdminRoute) return;
+    void triggerClientExpireCheck();
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void triggerClientExpireCheck();
+      }
+    }, 3 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [isAdminRoute]);
 
   if (!isAdminRoute) {
     return (

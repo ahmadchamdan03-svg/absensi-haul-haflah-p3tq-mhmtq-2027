@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   CreditCard,
   Upload,
@@ -10,6 +10,7 @@ import {
   MessageCircle,
   Check,
   Copy,
+  XCircle,
 } from 'lucide-react';
 import PaymentCountdownTimer from './BeliPaymentCountdownTimer';
 import { formatTanggalIndo, buildBeliKuotaWaUrl } from './types';
@@ -17,7 +18,9 @@ import { formatTanggalIndo, buildBeliKuotaWaUrl } from './types';
 interface BeliActiveOrderCardProps {
   santri: any;
   activePendingOrder: any;
-  fetchAllOrders: () => void;
+  onTimerExpire: (orderId: string) => void;
+  onCancelOrder: () => Promise<void>;
+  isCancellingOrder: boolean;
   copiedRekening: boolean;
   onCopyRekening: () => void;
   isChangingProof: boolean;
@@ -37,7 +40,9 @@ interface BeliActiveOrderCardProps {
 export default function BeliActiveOrderCard({
   santri,
   activePendingOrder,
-  fetchAllOrders,
+  onTimerExpire,
+  onCancelOrder,
+  isCancellingOrder,
   copiedRekening,
   onCopyRekening,
   isChangingProof,
@@ -53,6 +58,11 @@ export default function BeliActiveOrderCard({
   onUploadProof,
   isUploadingProof,
 }: BeliActiveOrderCardProps) {
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const canSelfCancel =
+    activePendingOrder?.status === 'MENUNGGU_PEMBAYARAN' && !activePendingOrder?.bukti_url;
+  const orderId = String(activePendingOrder?.id_pesanan || activePendingOrder?.id || '');
+
   return (
     /* ===================================================================== */
     /* SKENARIO B: PESANAN AKTIF PENDING (TRANSFER & BUKTI / GANTI BUKTI)    */
@@ -83,7 +93,10 @@ export default function BeliActiveOrderCard({
 
       {/* TIMER COUNTDOWN 6 JAM (TERISOLASI) */}
       {activePendingOrder.status === 'MENUNGGU_PEMBAYARAN' && activePendingOrder.locked_until && (
-        <PaymentCountdownTimer lockedUntil={activePendingOrder.locked_until} onExpire={fetchAllOrders} />
+        <PaymentCountdownTimer
+          lockedUntil={activePendingOrder.locked_until}
+          onExpire={() => onTimerExpire(orderId)}
+        />
       )}
 
       {/* DETAIL ALOKASI & TOTAL HARGA */}
@@ -283,6 +296,57 @@ export default function BeliActiveOrderCard({
               <MessageCircle className="w-4.5 h-4.5 text-emerald-200 shrink-0" />
               <span className="truncate">Hubungi Sekretariat Haflah via WhatsApp</span>
             </a>
+          </div>
+        )}
+
+        {/* TOMBOL BATALKAN PESANAN MANDIRI (Hanya sebelum unggah bukti transfer) */}
+        {canSelfCancel && (
+          <div className="pt-2 border-t border-stone-100 space-y-2">
+            {!confirmCancelOpen ? (
+              <button
+                type="button"
+                onClick={() => setConfirmCancelOpen(true)}
+                disabled={isCancellingOrder || isUploadingProof}
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 font-bold text-xs flex items-center justify-center space-x-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <XCircle className="w-4 h-4 text-rose-600" />
+                <span>Batalkan Pesanan (Salah Pilih Jumlah Kursi)</span>
+              </button>
+            ) : (
+              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 space-y-2.5 text-xs">
+                <p className="font-bold text-rose-900">
+                  Yakin ingin membatalkan pesanan {orderId}? Pastikan Anda belum melakukan transfer ke rekening panitia.
+                </p>
+                <div className="flex flex-wrap gap-2 justify-end">
+                  <button
+                    type="button"
+                    disabled={isCancellingOrder}
+                    onClick={() => setConfirmCancelOpen(false)}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 font-bold cursor-pointer"
+                  >
+                    Tidak, Kembali
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isCancellingOrder}
+                    onClick={async () => {
+                      await onCancelOrder();
+                      setConfirmCancelOpen(false);
+                    }}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white font-bold inline-flex items-center space-x-1.5 cursor-pointer"
+                  >
+                    {isCancellingOrder ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Membatalkan...</span>
+                      </>
+                    ) : (
+                      <span>Ya, Batalkan Pesanan</span>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -1,33 +1,59 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Clock } from 'lucide-react';
 
-export default function PaymentCountdownTimer({ lockedUntil, onExpire }: { lockedUntil: string; onExpire: () => void }) {
-  const [timeLeft, setTimeLeft] = useState(() => {
-    const diff = new Date(lockedUntil).getTime() - Date.now();
-    if (diff <= 0) return { hours: 0, minutes: 0, seconds: 0 };
+export default function PaymentCountdownTimer({
+  lockedUntil,
+  onExpire,
+}: {
+  lockedUntil: string;
+  onExpire: () => void;
+}) {
+  const computeLeft = (until: string) => {
+    const diff = new Date(until).getTime() - Date.now();
+    if (!Number.isFinite(diff) || diff <= 0) {
+      return { hours: 0, minutes: 0, seconds: 0, expired: true };
+    }
     return {
       hours: Math.floor(diff / (1000 * 60 * 60)),
       minutes: Math.floor((diff / (1000 * 60)) % 60),
       seconds: Math.floor((diff / 1000) % 60),
+      expired: false,
     };
-  });
+  };
+
+  const [timeLeft, setTimeLeft] = useState(() => computeLeft(lockedUntil));
+  const hasFiredRef = useRef(false);
+  const onExpireRef = useRef(onExpire);
 
   useEffect(() => {
+    onExpireRef.current = onExpire;
+  }, [onExpire]);
+
+  useEffect(() => {
+    hasFiredRef.current = false;
+    const initial = computeLeft(lockedUntil);
+    setTimeLeft(initial);
+
+    if (initial.expired) {
+      hasFiredRef.current = true;
+      onExpireRef.current();
+      return;
+    }
+
     const interval = setInterval(() => {
-      const diff = new Date(lockedUntil).getTime() - Date.now();
-      if (diff <= 0) {
-        setTimeLeft({ hours: 0, minutes: 0, seconds: 0 });
-        onExpire();
-      } else {
-        setTimeLeft({
-          hours: Math.floor(diff / (1000 * 60 * 60)),
-          minutes: Math.floor((diff / (1000 * 60)) % 60),
-          seconds: Math.floor((diff / 1000) % 60),
-        });
+      const next = computeLeft(lockedUntil);
+      setTimeLeft(next);
+      if (next.expired) {
+        clearInterval(interval);
+        if (!hasFiredRef.current) {
+          hasFiredRef.current = true;
+          onExpireRef.current();
+        }
       }
     }, 1000);
+
     return () => clearInterval(interval);
   }, [lockedUntil]);
 

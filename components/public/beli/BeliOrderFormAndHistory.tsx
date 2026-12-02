@@ -82,6 +82,13 @@ export function BeliOrderForm({
 
       {/* STEPPER INPUT JUMLAH KURSI */}
       <div className="p-4 rounded-2xl bg-[#F0F9FF] border border-[#BAE6FD] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#BAE6FD]/70 text-xs">
+          <span className="font-semibold text-stone-600">Sisa kuota tersedia saat ini:</span>
+          <span className="px-2.5 py-0.5 rounded-full bg-blue-100 text-[#0F2C59] font-extrabold border border-blue-200">
+            {sisaPaguGlobal} Kursi
+          </span>
+        </div>
+
         <div className="flex items-center justify-between">
           <div>
             <div className="text-xs font-bold text-[#0F2C59]">Jumlah Kuota Tambahan:</div>
@@ -92,7 +99,8 @@ export function BeliOrderForm({
               type="button"
               onClick={() => setJumlahBeli(Math.max(1, jumlahBeli - 1))}
               disabled={jumlahBeli <= 1}
-              className="w-10 h-10 rounded-xl bg-white border border-[#BAE6FD] text-[#0F2C59] font-black text-base flex items-center justify-center hover:bg-stone-100 disabled:opacity-40 cursor-pointer active:scale-95"
+              aria-label="Kurangi jumlah kursi"
+              className="w-11 h-11 rounded-xl bg-white border border-[#BAE6FD] text-[#0F2C59] font-black text-base flex items-center justify-center hover:bg-stone-100 disabled:opacity-40 cursor-pointer active:scale-95"
             >
               <Minus className="w-4 h-4" />
             </button>
@@ -103,12 +111,19 @@ export function BeliOrderForm({
               type="button"
               onClick={() => setJumlahBeli(Math.min(sisaPaguGlobal, jumlahBeli + 1))}
               disabled={jumlahBeli >= sisaPaguGlobal}
-              className="w-10 h-10 rounded-xl bg-[#1D4ED8] text-white font-black text-base flex items-center justify-center hover:bg-[#1E40AF] disabled:opacity-40 cursor-pointer active:scale-95 shadow-xs"
+              aria-label="Tambah jumlah kursi"
+              className="w-11 h-11 rounded-xl bg-[#1D4ED8] text-white font-black text-base flex items-center justify-center hover:bg-[#1E40AF] disabled:opacity-40 cursor-pointer active:scale-95 shadow-xs"
             >
               <Plus className="w-4 h-4" />
             </button>
           </div>
         </div>
+
+        {sisaPaguGlobal === 1 && (
+          <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+            Maksimal sesuai sisa kuota tersedia (1 kursi).
+          </p>
+        )}
 
         {/* Rincian Total Tagihan */}
         <div className="pt-3 border-t border-[#BAE6FD] flex items-center justify-between text-xs">
@@ -124,7 +139,7 @@ export function BeliOrderForm({
         type="button"
         onClick={onKunciPesanan}
         disabled={isSubmittingOrder || sisaPaguGlobal <= 0}
-        className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#1D4ED8] via-[#3B82F6] to-[#1D4ED8] hover:brightness-105 disabled:opacity-50 text-white font-serif font-black text-xs sm:text-sm tracking-wide shadow-lg transition-all transform hover:scale-[1.01] active:scale-[0.99] cursor-pointer flex items-center justify-center space-x-2 border border-sky-200/40"
+        className="w-full min-h-[44px] py-3.5 rounded-2xl bg-gradient-to-r from-[#1D4ED8] via-[#3B82F6] to-[#1D4ED8] hover:brightness-105 disabled:opacity-50 text-white font-serif font-black text-xs sm:text-sm tracking-wide shadow-lg transition-all transform hover:scale-[1.01] active:scale-[0.99] cursor-pointer flex items-center justify-center space-x-2 border border-sky-200/40"
       >
         {isSubmittingOrder ? (
           <>
@@ -138,6 +153,11 @@ export function BeliOrderForm({
           </>
         )}
       </button>
+
+      <p className="text-[11px] text-stone-500 leading-relaxed text-center">
+        Pesanan yang belum dibayar otomatis batal setelah 6 jam (atau dapat dibatalkan mandiri sebelum transfer).
+        Pengembalian dana (refund) kuota yang sudah diverifikasi hanya dilayani pada Hari-H acara di Sekretariat Panitia.
+      </p>
     </div>
   );
 }
@@ -184,6 +204,73 @@ export function BeliVerifiedHistory({ verifiedOrders }: { verifiedOrders: any[] 
                   Terverifikasi
                 </span>
               </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* RIWAYAT PEMBATALAN & REFUND HARI-H */
+export function BeliCancelledHistory({ cancelledOrders }: { cancelledOrders: any[] }) {
+  if (!cancelledOrders || cancelledOrders.length === 0) return null;
+
+  return (
+    <div className="bg-white rounded-3xl p-6 border-2 border-[#E8DFD5] shadow-xs space-y-4">
+      <div className="flex items-center space-x-2 border-b border-stone-100 pb-3">
+        <History className="w-4 h-4 text-rose-600" />
+        <h3 className="font-serif font-bold text-sm text-[#0F2C59]">
+          Riwayat Pembatalan &amp; Refund ({cancelledOrders.length})
+        </h3>
+      </div>
+
+      <div className="space-y-2.5">
+        {cancelledOrders.map((order) => {
+          const orderId = order.id_pesanan || order.id;
+          const refundStatus = String(order.refund_status || '').toUpperCase();
+          const refundNominal = Number(
+            order.refund_nominal ?? order.total_bayar ?? Number(order.jumlah_kursi || 1) * 75000
+          );
+
+          return (
+            <div
+              key={orderId}
+              className="p-3.5 rounded-2xl bg-rose-50/50 border border-rose-200/80 space-y-2 text-xs"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono font-bold text-[#322116]">{orderId}</span>
+                    <span className="text-stone-400">·</span>
+                    <span className="font-semibold text-stone-700">{order.jumlah_kursi} Kursi</span>
+                  </div>
+                  <div className="text-[10px] text-stone-500">
+                    {formatTanggalIndo(order.dibatalkan_at || order.updated_at || order.created_at)}
+                  </div>
+                </div>
+                <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-900 border border-rose-300 shrink-0">
+                  {order.status || 'Dibatalkan'}
+                </span>
+              </div>
+
+              {order.alasan_batal && (
+                <p className="text-[11px] text-stone-600">
+                  Keterangan: <span className="font-medium text-stone-800">{order.alasan_batal}</span>
+                </p>
+              )}
+
+              {refundStatus === 'MENUNGGU_REFUND_HARI_H' && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-[11px] font-semibold">
+                  Refund sebesar <strong>Rp {refundNominal.toLocaleString('id-ID')}</strong> dapat diambil pada saat Hari-H acara di Meja Sekretariat Panitia.
+                </div>
+              )}
+
+              {refundStatus === 'SUDAH_REFUND' && (
+                <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-[11px] font-semibold">
+                  Refund sebesar <strong>Rp {refundNominal.toLocaleString('id-ID')}</strong> telah selesai diserahkan.
+                </div>
+              )}
             </div>
           );
         })}

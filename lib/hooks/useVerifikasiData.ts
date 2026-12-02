@@ -1,8 +1,16 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase/client';
 import { logAudit } from '@/lib/audit-log';
+import {
+  DEFAULT_PAGU_KUOTA,
+  HARGA_KURSI_TAMBAHAN,
+  PAGU_CONFIG_KEY,
+  computePaguStats,
+  parsePaguFromConfig,
+  triggerClientExpireCheck,
+} from '@/lib/kuota-config';
 
 export const getLiveBaseUrl = () => {
   if (
@@ -17,7 +25,7 @@ export const getLiveBaseUrl = () => {
 
 const isBatalStatus = (status?: string | null): boolean => {
   const s = String(status || '').toUpperCase().trim();
-  return s.startsWith('BATAL') || s === 'DITOLAK' || s === 'REFUND';
+  return s.startsWith('BATAL') || s === 'DITOLAK' || s === 'REFUND' || s === 'KEDALUWARSA' || s === 'DIHAPUS';
 };
 
 export interface PreviewBuktiModalData {
@@ -75,8 +83,19 @@ export function useVerifikasiData() {
   const [isUpdatingProof, setIsUpdatingProof] = useState(false);
   const [isDownloadingProof, setIsDownloadingProof] = useState(false);
 
+  // Pagu Dinamis & Modal Pengelolaan Pembatalan / Refund
+  const [paguTotal, setPaguTotal] = useState<number>(DEFAULT_PAGU_KUOTA);
+  const [showPaguModal, setShowPaguModal] = useState(false);
+  const [isSavingPagu, setIsSavingPagu] = useState(false);
+  const [rejectTargetOrder, setRejectTargetOrder] = useState<any | null>(null);
+  const [cancelVerifiedTargetOrder, setCancelVerifiedTargetOrder] = useState<any | null>(null);
+  const [isCancellingVerified, setIsCancellingVerified] = useState(false);
+  const [completeRefundTargetOrder, setCompleteRefundTargetOrder] = useState<any | null>(null);
+  const [isCompletingRefund, setIsCompletingRefund] = useState(false);
+
   // Filter & Search State
   const [filterStatus, setFilterStatus] = useState<'SEMUA' | 'MENUNGGU' | 'DIVERIFIKASI' | 'BATAL'>('MENUNGGU');
+  const [onlyPendingRefundHariH, setOnlyPendingRefundHariH] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Modal Tambah Manual State
@@ -90,71 +109,82 @@ export function useVerifikasiData() {
   const [manualKirimWa, setManualKirimWa] = useState(true);
   const [isSubmittingManual, setIsSubmittingManual] = useState(false);
 
-  // 1. Fetch Data dari Supabase ('pembelian_kuota' & 'peserta_santri')
-  const fetchData = async () => {
+  // 1. Fetch Data dari Supabase ('pembelian_kuota', 'peserta_santri', & 'kuota_tambahan_pagu')
+  const fetchData = useCallback(async (silent = false) => {
     try {
-      setLoadingData(true);
+      if (!silent) {
+        setLoadingData(true);
+      }
       setErrorMessage(null);
 
-      // Fetch data pembelian_kuota
-      const { data: pData, error: pErr } = await supabase
-        .from('pembelian_kuota')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const [{ data: pData, error: pErr }, { data: sData, error: sErr }, { data: paguCfg }] = await Promise.all([
+        supabase.from('pembelian_kuota').select('*').order('created_at', { ascending: false }),
+        supabase.from('peserta_santri').select('*').order('nama', { ascending: true }),
+        supabase.from('konfigurasi_sistem').select('value').eq('key', PAGU_CONFIG_KEY).maybeSingle(),
+      ]);
 
       if (pErr) {
         console.error('Error fetching data from pembelian_kuota:', pErr);
         setErrorMessage(`Gagal memuat data transaksi: ${pErr.message}`);
-        setPembelianList([]);
+        if (!silent) setPembelianList([]);
       } else {
         setPembelianList(pData || []);
       }
-
-      // Fetch data peserta_santri untuk mapping profil
-      const { data: sData, error: sErr } = await supabase
-        .from('peserta_santri')
-        .select('*')
-        .order('nama', { ascending: true });
 
       if (sErr) {
         console.error('Error fetching data from peserta_santri:', sErr);
       } else if (sData) {
         setDbSantriList(sData);
       }
+
+      if (paguCfg) {
+        setPaguTotal(parsePaguFromConfig(paguCfg.value));
+      }
     } catch (err: any) {
       console.error('Exception in fetchData verifikasi:', err);
       setErrorMessage(`Terjadi kesalahan sistem: ${err.message || err}`);
     } finally {
-      setLoadingData(false);
+      if (!silent) {
+        setLoadingData(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchData();
+    let isCancelled = false;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-    // Subscribe Realtime ke tabel 'pembelian_kuota' & 'peserta_santri'
+    const scheduleSilentRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        if (!isCancelled) void fetchData(true);
+      }, 350);
+    };
+
+    void fetchData(false);
+    // Pemicu on-demand pembatalan > 6 jam tanpa Vercel Cron (tidak dipanggil di callback Realtime)
+    void triggerClientExpireCheck();
+
+    const expireInterval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void triggerClientExpireCheck();
+      }
+    }, 3 * 60 * 1000);
+
     const channel = supabase
       .channel('admin_verifikasi_realtime_channel')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'pembelian_kuota' },
-        () => {
-          fetchData();
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'peserta_santri' },
-        () => {
-          fetchData();
-        }
-      )
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'pembelian_kuota' }, scheduleSilentRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'peserta_santri' }, scheduleSilentRefresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'konfigurasi_sistem' }, scheduleSilentRefresh)
       .subscribe();
 
     return () => {
+      isCancelled = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      clearInterval(expireInterval);
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [fetchData]);
 
   // Map Santri by Kode
   const santriMap = useMemo(() => {
@@ -165,14 +195,16 @@ export function useVerifikasiData() {
     return map;
   }, [dbSantriList]);
 
-  // Hitung Statistik Pagu Terjual & Sisa
-  const paguTerjual = useMemo(() => {
-    return pembelianList
-      .filter((p) => p.status === 'DIVERIFIKASI' || p.status === 'DITERIMA')
-      .reduce((acc, p) => acc + Number(p.jumlah_kursi || p.jumlah || 0), 0);
-  }, [pembelianList]);
+  // Hitung Statistik Pagu Lengkap untuk Panitia (Terverifikasi, Sedang Dikunci, Sisa Bebas)
+  const paguStats = useMemo(() => {
+    return computePaguStats(pembelianList, paguTotal);
+  }, [pembelianList, paguTotal]);
 
-  const sisaPagu = Math.max(0, 300 - paguTerjual);
+  const paguTerjual = paguStats.terverifikasi;
+  const paguDikunci = paguStats.sedangDikunci;
+  const kursiMenungguVerifikasi = paguStats.menungguVerifikasiKursi;
+  const kursiMenungguPembayaran = paguStats.menungguPembayaranKursi;
+  const sisaPagu = paguStats.sisaBebas;
 
   const countMenungguVerifikasi = useMemo(() => {
     return pembelianList.filter((p) => p.status === 'MENUNGGU_VERIFIKASI').length;
@@ -190,6 +222,18 @@ export function useVerifikasiData() {
     return pembelianList.filter((p) => isBatalStatus(p.status)).length;
   }, [pembelianList]);
 
+  const { countMenungguRefundHariH, totalNominalRefundHariH } = useMemo(() => {
+    const pendingRefunds = pembelianList.filter((p) => p.refund_status === 'MENUNGGU_REFUND_HARI_H');
+    const nominal = pendingRefunds.reduce(
+      (sum, p) => sum + Number(p.refund_nominal ?? p.total_bayar ?? Number(p.jumlah_kursi || 1) * HARGA_KURSI_TAMBAHAN),
+      0
+    );
+    return {
+      countMenungguRefundHariH: pendingRefunds.length,
+      totalNominalRefundHariH: nominal,
+    };
+  }, [pembelianList]);
+
   // Filter & Search List Transaksi
   const filteredOrders = useMemo(() => {
     return pembelianList.filter((order) => {
@@ -202,6 +246,7 @@ export function useVerifikasiData() {
         if (status !== 'DIVERIFIKASI' && status !== 'DITERIMA') return false;
       } else if (filterStatus === 'BATAL') {
         if (!isBatalStatus(status)) return false;
+        if (onlyPendingRefundHariH && order.refund_status !== 'MENUNGGU_REFUND_HARI_H') return false;
       }
 
       // Search query
@@ -223,7 +268,7 @@ export function useVerifikasiData() {
 
       return true;
     });
-  }, [pembelianList, filterStatus, searchQuery, santriMap]);
+  }, [pembelianList, filterStatus, onlyPendingRefundHariH, searchQuery, santriMap]);
 
   // Filter santri untuk modal tambah manual
   const filteredSantriList = useMemo(() => {
@@ -322,10 +367,10 @@ export function useVerifikasiData() {
 
       setStatusMsg({
         tipe: 'success',
-        text: `✓ Pesanan ${targetId} (${item.nama_wali}) BERHASIL DIVERIFIKASI! Kuota santri bertambah +${numKursi} kursi.`,
+        text: `Pesanan ${targetId} (${item.nama_wali}) BERHASIL DIVERIFIKASI! Kuota santri bertambah +${numKursi} kursi.`,
       });
 
-      fetchData();
+      void fetchData(true);
     } catch (err: any) {
       console.error('Exception during verification:', err);
       setStatusMsg({ tipe: 'error', text: `Terjadi kesalahan: ${err.message || err}` });
@@ -334,11 +379,9 @@ export function useVerifikasiData() {
     }
   };
 
-  // 3. Handler Tolak Transaksi
-  const handleTolakOrder = async (item: any) => {
+  // 3. Handler Tolak Transaksi (dengan alasan penolakan)
+  const handleTolakOrder = async (item: any, alasan = ''): Promise<{ ok: boolean; error?: string }> => {
     const targetId = item.id_pesanan || item.id;
-    if (!confirm(`Apakah Anda yakin ingin MENOLAK pesanan ${targetId} dari ${item.nama_wali}?`)) return;
-
     setIsProcessing(true);
     setStatusMsg(null);
 
@@ -349,14 +392,17 @@ export function useVerifikasiData() {
         body: JSON.stringify({
           action: 'reject',
           targetId,
+          alasan,
         }),
       });
       const resJson = await res.json();
 
       if (!res.ok || !resJson.ok) {
-        setStatusMsg({ tipe: 'error', text: `Gagal menolak pesanan: ${resJson.error || 'Server error'}` });
+        const errMsg = `Gagal menolak pesanan: ${resJson.error || 'Server error'}`;
+        setStatusMsg({ tipe: 'error', text: errMsg });
+        return { ok: false, error: errMsg };
       } else {
-        const nextStatus = resJson.status || 'BATAL / REFUND';
+        const nextStatus = resJson.status || 'DITOLAK';
         await logAudit({
           panitia_id: 'ADMIN_VERIFIKASI',
           panitia_role: 'ADMIN',
@@ -370,9 +416,12 @@ export function useVerifikasiData() {
           detail: {
             id_pesanan: targetId,
             jumlah_kursi: item.jumlah_kursi,
+            alasan: alasan.trim() || null,
             wa_sent: Boolean(resJson.waSent),
           },
-          catatan: `Penolakan Pembelian Kuota Tambahan (ID: ${targetId})`,
+          catatan: alasan.trim()
+            ? `Penolakan Pembelian Kuota (ID: ${targetId}): ${alasan.trim()}`
+            : `Penolakan Pembelian Kuota Tambahan (ID: ${targetId})`,
         });
 
         const waInfo = resJson.waSent
@@ -381,12 +430,15 @@ export function useVerifikasiData() {
 
         setStatusMsg({
           tipe: 'success',
-          text: `✓ Pesanan ${targetId} DITOLAK (${nextStatus}). ${waInfo}`,
+          text: `Pesanan ${targetId} DITOLAK (${nextStatus}). ${waInfo}`,
         });
-        fetchData();
+        void fetchData(true);
+        return { ok: true };
       }
     } catch (err: any) {
-      setStatusMsg({ tipe: 'error', text: `Terjadi kesalahan: ${err.message || err}` });
+      const errMsg = `Terjadi kesalahan: ${err.message || err}`;
+      setStatusMsg({ tipe: 'error', text: errMsg });
+      return { ok: false, error: errMsg };
     } finally {
       setIsProcessing(false);
     }
@@ -488,7 +540,7 @@ export function useVerifikasiData() {
 
       setStatusMsg({
         tipe: 'success',
-        text: `✓ Berhasil menambahkan +${manualJumlah} kuota tambahan untuk ${selectedSantri.nama} (${selectedSantri.kode})!`,
+        text: `Berhasil menambahkan +${manualJumlah} kuota tambahan untuk ${selectedSantri.nama} (${selectedSantri.kode})!`,
       });
 
       setShowAddManualModal(false);
@@ -496,7 +548,7 @@ export function useVerifikasiData() {
       setSearchSantriText('');
       setManualJumlah(1);
       setManualCatatan('');
-      fetchData();
+      void fetchData(true);
     } catch (err: any) {
       setStatusMsg({ tipe: 'error', text: err.message || 'Terjadi kesalahan sistem' });
     } finally {
@@ -639,6 +691,161 @@ export function useVerifikasiData() {
     }
   };
 
+  // 7. Handler Ubah Pagu Global Kuota Tambahan
+  const handleUpdatePaguGlobal = async (newPagu: number): Promise<{ ok: boolean; error?: string }> => {
+    setIsSavingPagu(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/verifikasi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_pagu_global',
+          paguTotal: newPagu,
+        }),
+      });
+      const resJson = await res.json();
+      if (!res.ok || !resJson.ok) {
+        return { ok: false, error: resJson.error || 'Gagal menyimpan pagu kuota.' };
+      }
+      setPaguTotal(newPagu);
+      setStatusMsg({
+        tipe: 'success',
+        text: resJson.pesan || `Pagu kuota tambahan diperbarui menjadi ${newPagu} kursi.`,
+      });
+      void fetchData(true);
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Terjadi kesalahan saat menyimpan pagu.' };
+    } finally {
+      setIsSavingPagu(false);
+    }
+  };
+
+  // 8. Handler Batalkan / Kurangi Sebagian Kuota Terverifikasi
+  const handleCancelVerifiedOrder = async (params: {
+    order: any;
+    jumlahBatal: number;
+    kategoriBatal: 'REFUND_WALI' | 'KOREKSI_DUPLIKAT';
+    alasan: string;
+    kirimWa: boolean;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    const targetId = params.order?.id_pesanan || params.order?.id;
+    if (!targetId) return { ok: false, error: 'ID pesanan tidak valid.' };
+
+    setIsCancellingVerified(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/verifikasi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'cancel_verified',
+          targetId,
+          jumlahBatal: params.jumlahBatal,
+          kategoriBatal: params.kategoriBatal,
+          alasan: params.alasan,
+          kirimWa: params.kirimWa,
+        }),
+      });
+      const resJson = await res.json();
+      if (!res.ok || !resJson.ok) {
+        return { ok: false, error: resJson.error || 'Gagal membatalkan pesanan.' };
+      }
+
+      const extraRsvp = resJson.rsvpPerluUpdate
+        ? ' Perhatian: perkiraan hadir (RSVP) wali melebihi kuota baru dan telah diimbau lewat WA.'
+        : '';
+      const waInfo =
+        params.kirimWa && resJson.waSent
+          ? ' Notifikasi WA terkirim.'
+          : params.kirimWa
+            ? ` WA tidak terkirim (${resJson.waReason || 'cek nomor HP'}).`
+            : '';
+
+      setStatusMsg({
+        tipe: 'success',
+        text: `${resJson.pesan}${extraRsvp}${waInfo}`,
+      });
+      void fetchData(true);
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Terjadi kesalahan sistem saat pembatalan.' };
+    } finally {
+      setIsCancellingVerified(false);
+    }
+  };
+
+  // 9. Handler Selesaikan Refund Hari-H Acara
+  const handleCompleteRefundOrder = async (params: {
+    order: any;
+    refundCatatan: string;
+    refundBuktiFile: File | null;
+    kirimWa: boolean;
+  }): Promise<{ ok: boolean; error?: string }> => {
+    const targetId = params.order?.id_pesanan || params.order?.id;
+    if (!targetId) return { ok: false, error: 'ID pesanan tidak valid.' };
+
+    setIsCompletingRefund(true);
+    setStatusMsg(null);
+    try {
+      let refundBuktiUrl: string | null = null;
+      if (params.refundBuktiFile) {
+        const file = params.refundBuktiFile;
+        if (!file.type.startsWith('image/')) {
+          return { ok: false, error: 'Format bukti refund harus gambar (JPG/PNG/WebP).' };
+        }
+        if (file.size > 10 * 1024 * 1024) {
+          return { ok: false, error: 'Ukuran bukti maksimal 10 MB.' };
+        }
+        const rawExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+        const fileExt = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : 'jpg';
+        const fileName = `refund_${targetId}_${Date.now()}.${fileExt}`;
+        const { data: uploadData, error: uploadErr } = await supabase.storage
+          .from('bukti-pembayaran')
+          .upload(fileName, file, {
+            upsert: false,
+            contentType: file.type || 'image/jpeg',
+          });
+        if (uploadErr || !uploadData) {
+          return {
+            ok: false,
+            error: `Gagal mengunggah bukti refund: ${uploadErr?.message || 'Storage error'}`,
+          };
+        }
+        const { data: urlData } = supabase.storage.from('bukti-pembayaran').getPublicUrl(fileName);
+        refundBuktiUrl = urlData.publicUrl;
+      }
+
+      const res = await fetch('/api/verifikasi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'complete_refund',
+          targetId,
+          refundCatatan: params.refundCatatan,
+          refundBuktiUrl,
+          kirimWa: params.kirimWa,
+        }),
+      });
+      const resJson = await res.json();
+      if (!res.ok || !resJson.ok) {
+        return { ok: false, error: resJson.error || 'Gagal menandai refund selesai.' };
+      }
+
+      setStatusMsg({
+        tipe: 'success',
+        text: resJson.pesan || `Refund Hari-H untuk ${targetId} selesai.`,
+      });
+      void fetchData(true);
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Terjadi kesalahan sistem saat menyelesaikan refund.' };
+    } finally {
+      setIsCompletingRefund(false);
+    }
+  };
+
   return {
     pembelianList,
     loadingData,
@@ -650,8 +857,22 @@ export function useVerifikasiData() {
     isProcessing,
     isUpdatingProof,
     isDownloadingProof,
+    paguTotal,
+    showPaguModal,
+    setShowPaguModal,
+    isSavingPagu,
+    rejectTargetOrder,
+    setRejectTargetOrder,
+    cancelVerifiedTargetOrder,
+    setCancelVerifiedTargetOrder,
+    isCancellingVerified,
+    completeRefundTargetOrder,
+    setCompleteRefundTargetOrder,
+    isCompletingRefund,
     filterStatus,
     setFilterStatus,
+    onlyPendingRefundHariH,
+    setOnlyPendingRefundHariH,
     searchQuery,
     setSearchQuery,
     showAddManualModal,
@@ -674,14 +895,19 @@ export function useVerifikasiData() {
     loading: loadingData,
     error: errorMessage,
     fetchData,
-    refetch: fetchData,
+    refetch: () => fetchData(true),
     santriMap,
     paguTerjual,
+    paguDikunci,
+    kursiMenungguVerifikasi,
+    kursiMenungguPembayaran,
     sisaPagu,
     countMenungguVerifikasi,
     countMenungguPembayaran,
     countDiverifikasi,
     countBatal,
+    countMenungguRefundHariH,
+    totalNominalRefundHariH,
     filteredOrders,
     filteredSantriList,
     selectedSantri,
@@ -690,5 +916,8 @@ export function useVerifikasiData() {
     handleSubmitTambahManual,
     handleDownloadBuktiOrder,
     handleUpdateBuktiOrder,
+    handleUpdatePaguGlobal,
+    handleCancelVerifiedOrder,
+    handleCompleteRefundOrder,
   };
 }

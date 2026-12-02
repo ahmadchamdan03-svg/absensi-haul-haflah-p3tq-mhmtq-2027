@@ -8,6 +8,7 @@ import {
   computeLaporanThreeBlocks,
   exportLaporanRekapExcel,
 } from '@/lib/laporan-rekap';
+import { DEFAULT_PAGU_KUOTA } from '@/lib/kuota-config';
 import { LaporanTables } from '@/components/admin/laporan/LaporanTables';
 import { LaporanDetailModal } from '@/components/admin/laporan/LaporanDetailModal';
 import { SkeletonTable } from '@/components/ui/GlassSkeleton';
@@ -16,6 +17,7 @@ export default function LaporanPage() {
   const [santriList, setSantriList] = useState<any[]>([]);
   const [tamuList, setTamuList] = useState<any[]>([]);
   const [presensiLogs, setPresensiLogs] = useState<any[]>([]);
+  const [paguTambahan, setPaguTambahan] = useState<number>(DEFAULT_PAGU_KUOTA);
   const [loading, setLoading] = useState(true);
 
   const [modalKategori, setModalKategori] = useState<string | null>(null);
@@ -28,6 +30,7 @@ export default function LaporanPage() {
       setSantriList(data.santriList);
       setTamuList(data.tamuList);
       setPresensiLogs(data.presensiLogs);
+      setPaguTambahan(data.paguTambahan);
     } catch (e) {
       console.error('Error fetching laporan data:', e);
       setSantriList([]);
@@ -47,6 +50,7 @@ export default function LaporanPage() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tamu_undangan' }, fetchLaporanData)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'presensi_log' }, fetchLaporanData)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pembelian_kuota' }, fetchLaporanData)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'konfigurasi_sistem' }, fetchLaporanData)
       .subscribe();
 
     return () => {
@@ -74,7 +78,7 @@ export default function LaporanPage() {
     countBilGhoib,
     countBinNadzor,
     countTamatan,
-  } = computeLaporanThreeBlocks(santriList, tamuList, presensiLogs);
+  } = computeLaporanThreeBlocks(santriList, tamuList, presensiLogs, paguTambahan);
 
   const handlePrint = () => {
     window.print();
@@ -88,7 +92,8 @@ export default function LaporanPage() {
       blokTambahan,
       blokUndangan,
       subtotalUndangan,
-      pctSubtotalUndangan
+      pctSubtotalUndangan,
+      paguTambahan
     );
   };
 
@@ -104,7 +109,7 @@ export default function LaporanPage() {
             Rekap &amp; Ekspor Laporan Presensi Realtime
           </h1>
           <p className="text-xs text-[#7A624E] mt-1 font-medium leading-relaxed">
-            Format rekapitulasi sesuai dokumen resmi Haul &amp; Haflah 2.0 (Blok Santri, Kuota Tambahan 300, &amp; Tamu Undangan terstruktur per Kategori Utama).
+            Format rekapitulasi sesuai dokumen resmi Haul &amp; Haflah 2.0 (Blok Santri, Kuota Tambahan {paguTambahan}, &amp; Tamu Undangan terstruktur per Kategori Utama).
           </p>
         </div>
 
@@ -141,6 +146,7 @@ export default function LaporanPage() {
           blokSantri={blokSantri}
           pctSubtotalSantri={pctSubtotalSantri}
           blokTambahan={blokTambahan}
+          paguTambahan={paguTambahan}
           subtotalUndangan={subtotalUndangan}
           rowsIstimewa={rowsIstimewa}
           subtotalIstimewa={subtotalIstimewa}

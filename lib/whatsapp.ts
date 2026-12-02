@@ -81,6 +81,21 @@ export interface QuotaNotificationParams {
   namaWali: string;
   namaSantri: string;
   idPesanan: string;
+  alasan?: string;
+}
+
+export interface CancelVerifiedQuotaNotificationParams extends QuotaNotificationParams {
+  jumlahBatal: number;
+  sisaKursiOrder?: number;
+  totalKuotaBaru: number;
+  isRefund: boolean;
+  refundNominal: number;
+  rsvpPerluUpdate?: boolean;
+}
+
+export interface RefundCompletedNotificationParams extends QuotaNotificationParams {
+  refundNominal: number;
+  catatan?: string;
 }
 
 /**
@@ -201,15 +216,88 @@ export function buildRejectQuotaMessage({
   namaWali,
   namaSantri,
   idPesanan,
+  alasan,
 }: QuotaNotificationParams): string {
   const wali = (namaWali || 'Wali Santri').trim();
   const santri = (namaSantri || 'Santri').trim();
   const id = (idPesanan || '-').trim();
+  const cleanAlasan = (alasan || '').trim();
 
   return (
     `Kepada Yth. Bapak/Ibu *${wali}*\n\n` +
-    `Mohon maaf, pesanan kuota tambahan untuk *${santri}* dengan ID Pesanan *${id}* telah DITOLAK.\n\n` +
+    `Mohon maaf, pesanan kuota tambahan untuk *${santri}* dengan ID Pesanan *${id}* telah DITOLAK.\n` +
+    (cleanAlasan ? `Alasan: ${cleanAlasan}\n\n` : `\n`) +
     `Jika kuota masih tersedia, Bapak/Ibu dapat melakukan pemesanan ulang melalui link undangan. Jika ada pertanyaan, silakan hubungi Sekretariat Haflah.\n\n` +
+    `Jazakumullahu khairan katsiran.\n` +
+    `Panitia Haul & Haflah P3TQ dan MHMTQ 2027`
+  );
+}
+
+/**
+ * Template pesan WhatsApp pembatalan atau pengurangan sebagian kursi terverifikasi.
+ */
+export function buildCancelVerifiedQuotaMessage({
+  namaWali,
+  namaSantri,
+  idPesanan,
+  jumlahBatal,
+  sisaKursiOrder,
+  totalKuotaBaru,
+  isRefund,
+  refundNominal,
+  alasan,
+  rsvpPerluUpdate,
+}: CancelVerifiedQuotaNotificationParams): string {
+  const wali = (namaWali || 'Wali Santri').trim();
+  const santri = (namaSantri || 'Santri').trim();
+  const id = (idPesanan || '-').trim();
+  const cleanAlasan = (alasan || '').trim();
+  const isPartial = typeof sisaKursiOrder === 'number' && sisaKursiOrder > 0;
+
+  const headline = isPartial
+    ? `Pengurangan sebagian kuota tambahan untuk *${santri}* (ID Pesanan: *${id}*) sebanyak *${jumlahBatal} kursi* telah diproses. Sisa kuota aktif dari pesanan tersebut sekarang *${sisaKursiOrder} kursi*.`
+    : `Pesanan kuota tambahan untuk *${santri}* dengan ID Pesanan *${id}* (*${jumlahBatal} kursi*) telah DIBATALKAN oleh panitia.`;
+
+  const refundSection = isRefund
+    ? `\n\n*Informasi Pengembalian Dana (Refund):*\n` +
+      `Dana refund sebesar *Rp ${Number(refundNominal || 0).toLocaleString('id-ID')}* dapat diambil pada saat *Hari-H acara* di Meja Sekretariat/Keuangan Panitia dengan menunjukkan QR Code atau ID Pesanan *${id}*.`
+    : `\n\nPembatalan ini dicatat sebagai koreksi data panitia tanpa pengembalian dana.`;
+
+  const rsvpSection = rsvpPerluUpdate
+    ? `\n\nMohon Bapak/Ibu juga memperbarui konfirmasi kehadiran (RSVP) pada link undangan agar sesuai dengan total kuota terbaru.`
+    : '';
+
+  return (
+    `Kepada Yth. Bapak/Ibu *${wali}*\n\n` +
+    `${headline}\n` +
+    `Total kuota santri saat ini: *${totalKuotaBaru} kursi*.` +
+    (cleanAlasan ? `\nAlasan: ${cleanAlasan}` : '') +
+    refundSection +
+    rsvpSection +
+    `\n\nJazakumullahu khairan katsiran.\n` +
+    `Panitia Haul & Haflah P3TQ dan MHMTQ 2027`
+  );
+}
+
+/**
+ * Template pesan WhatsApp saat dana refund telah diserahkan pada Hari-H acara.
+ */
+export function buildRefundCompletedMessage({
+  namaWali,
+  namaSantri,
+  idPesanan,
+  refundNominal,
+  catatan,
+}: RefundCompletedNotificationParams): string {
+  const wali = (namaWali || 'Wali Santri').trim();
+  const santri = (namaSantri || 'Santri').trim();
+  const id = (idPesanan || '-').trim();
+  const cleanCatatan = (catatan || '').trim();
+
+  return (
+    `Kepada Yth. Bapak/Ibu *${wali}*\n\n` +
+    `Pengembalian dana (refund) kuota tambahan untuk *${santri}* (ID Pesanan: *${id}*) sebesar *Rp ${Number(refundNominal || 0).toLocaleString('id-ID')}* telah *SELESAI DISERAHKAN*.\n` +
+    (cleanCatatan ? `Keterangan: ${cleanCatatan}\n\n` : `\n`) +
     `Jazakumullahu khairan katsiran.\n` +
     `Panitia Haul & Haflah P3TQ dan MHMTQ 2027`
   );

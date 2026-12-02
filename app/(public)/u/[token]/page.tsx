@@ -34,6 +34,16 @@ import UndanganWaliRsvpSection from '@/components/public/undangan/UndanganWaliRs
 import UndanganAcaraAndFooter from '@/components/public/undangan/UndanganAcaraAndFooter';
 import UndanganTamuRsvpAndFooter from '@/components/public/undangan/UndanganTamuRsvpAndFooter';
 import UndanganParallaxOrnaments from '@/components/public/undangan/UndanganParallaxOrnaments';
+import {
+  ACTIVE_ORDER_STATUSES,
+  DEFAULT_PAGU_KUOTA,
+  PAGU_CONFIG_KEY,
+  SWITCH_CONFIG_KEY,
+  computePaguStats,
+  parsePaguFromConfig,
+  parseSwitchFromConfig,
+  triggerClientExpireCheck,
+} from '@/lib/kuota-config';
 import { SkeletonCard } from '@/components/ui/GlassSkeleton';
 
 export default function UndanganWaliPage() {
@@ -155,8 +165,9 @@ export default function UndanganWaliPage() {
   const [isDenahOpen, setIsDenahOpen] = useState(false);
   const [isDaftarPesertaOpen, setIsDaftarPesertaOpen] = useState(false);
 
-  // State Global Switch Beli Kuota & Nomor WA Panitia
+  // State Global Switch Beli Kuota, Pagu Dinamis, & Nomor WA Panitia
   const [kuotaSwitchAktif, setKuotaSwitchAktif] = useState<boolean>(false);
+  const [paguTotal, setPaguTotal] = useState<number>(DEFAULT_PAGU_KUOTA);
   const [totalDiverifikasi, setTotalDiverifikasi] = useState<number>(0);
   const [loadingKuotaControl, setLoadingKuotaControl] = useState<boolean>(true);
   const [waPanitiaConfig, setWaPanitiaConfig] = useState<string>('6285181805377');
@@ -441,96 +452,160 @@ export default function UndanganWaliPage() {
     fetchInvitationData();
   }, [kodeSH, isValidFormat]);
 
-  // Fetch Beli Kuota Control Status + Realtime Subscription
+  // Fetch Beli Kuota Control Status + Realtime Subscription (Single Source of Truth untuk kuota santri)
+  const resolvedKodeForQuota =
+    !isTamuUndangan && item?.tipe !== 'UNDANGAN' && item?.kode
+      ? String(item.kode).toUpperCase().trim()
+      : kodeSH;
+
   useEffect(() => {
-    if (isTamuUndangan) return;
+    if (isTamuUndangan || !isValidFormat || !resolvedKodeForQuota) return;
     let isCancelled = false;
+    let controlTimer: ReturnType<typeof setTimeout> | null = null;
+    let santriTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastVisibleSyncAt = 0;
 
     async function fetchKuotaControl(isInitial = false) {
       try {
         if (isInitial) {
           setLoadingKuotaControl(true);
         }
-        const { data: configData } = await supabase
+
+        const { data: configRows } = await supabase
           .from('konfigurasi_sistem')
-          .select('value')
-          .eq('key', 'kuota_tambahan_status')
-          .maybeSingle();
+          .select('key, value')
+          .in('key', [SWITCH_CONFIG_KEY, PAGU_CONFIG_KEY]);
 
         if (isCancelled) return;
 
-        if (configData && configData.value !== null && configData.value !== undefined) {
-          let isAktif = false;
-          if (typeof configData.value === 'object') {
-            isAktif = Boolean(configData.value.aktif);
-          } else if (typeof configData.value === 'string') {
-            isAktif = configData.value === 'true' || configData.value === 'TRUE';
-          } else if (typeof configData.value === 'boolean') {
-            isAktif = configData.value;
-          }
-          setKuotaSwitchAktif(isAktif);
-        } else {
-          setKuotaSwitchAktif(false);
-        }
+        const switchRow = (configRows || []).find((r: any) => r.key === SWITCH_CONFIG_KEY);
+        const paguRow = (configRows || []).find((r: any) => r.key === PAGU_CONFIG_KEY);
+
+        const nextAktif = switchRow ? parseSwitchFromConfig(switchRow.value) : false;
+        const nextPagu = paguRow ? parsePaguFromConfig(paguRow.value) : DEFAULT_PAGU_KUOTA;
+        setKuotaSwitchAktif(nextAktif);
+        setPaguTotal(nextPagu);
 
         const { data: pembelianData } = await supabase
           .from('pembelian_kuota')
-          .select('jumlah_kursi, status, kode_santri')
-          .in('status', ['DIVERIFIKASI', 'DITERIMA']);
+          .select('jumlah_kursi, status, bukti_url, uploaded_at, locked_until, created_at')
+          .in('status', [...ACTIVE_ORDER_STATUSES]);
 
         if (isCancelled) return;
 
         if (pembelianData) {
-          const sumDiverifikasi = pembelianData.reduce((acc: number, p: any) => {
-            return acc + Number(p.jumlah_kursi || p.jumlah || 0);
-          }, 0);
-          setTotalDiverifikasi(sumDiverifikasi);
-
-          setItem((prev: any) => {
-            if (!prev || prev.tipe === 'UNDANGAN' || !prev.kuota) return prev;
-            const targetKode = String(prev.kode || kodeSH).toUpperCase().trim();
-            const santriTambahan = pembelianData
-              .filter((p: any) => String(p.kode_santri || '').toUpperCase().trim() === targetKode)
-              .reduce((acc: number, p: any) => acc + Number(p.jumlah_kursi || p.jumlah || 0), 0);
-            const currentTambahan = Number(prev.kuota.kuotaTambahan || 0);
-            if (santriTambahan > 0 && currentTambahan !== santriTambahan) {
-              return {
-                ...prev,
-                kuota: {
-                  ...prev.kuota,
-                  kuotaTambahan: santriTambahan,
-                },
-              };
-            }
-            return prev;
-          });
+          const stats = computePaguStats(pembelianData, nextPagu);
+          setTotalDiverifikasi(stats.totalTerisi);
         }
       } catch (e) {
         console.warn('Error fetching kuota tambahan control:', e);
       } finally {
-        if (!isCancelled) {
+        if (!isCancelled && isInitial) {
           setLoadingKuotaControl(false);
         }
       }
     }
 
-    fetchKuotaControl(true);
+    async function refreshSantriQuotaSilent() {
+      try {
+        const { data: freshSantri, error } = await supabase
+          .from('peserta_santri')
+          .select('kode, kategori_utama, sub_kategori, kuota_dasar, kuota_tambahan, kuota_terpakai')
+          .eq('kode', resolvedKodeForQuota)
+          .maybeSingle();
+
+        if (isCancelled || error || !freshSantri) return;
+
+        const calculatedKDasar = calculateKuotaDasarSantri(
+          freshSantri.kategori_utama,
+          freshSantri.sub_kategori
+        );
+        const kDasar = Number(
+          freshSantri.kuota_dasar && freshSantri.kuota_dasar >= calculatedKDasar
+            ? freshSantri.kuota_dasar
+            : calculatedKDasar
+        );
+        const kTambahan = Number(freshSantri.kuota_tambahan || 0);
+        const kTerpakai = Number(freshSantri.kuota_terpakai || 0);
+
+        setItem((prev: any) => {
+          if (!prev || prev.tipe === 'UNDANGAN' || !prev.kuota) return prev;
+          if (
+            prev.kuota.kuotaDasar === kDasar &&
+            prev.kuota.kuotaTambahan === kTambahan &&
+            prev.kuota.terpakai === kTerpakai
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            kuota: {
+              ...prev.kuota,
+              kuotaDasar: kDasar,
+              kuotaTambahan: kTambahan,
+              terpakai: kTerpakai,
+            },
+          };
+        });
+      } catch (e) {
+        console.warn('Error refreshing santri quota:', e);
+      }
+    }
+
+    const scheduleControlRefresh = () => {
+      if (controlTimer) clearTimeout(controlTimer);
+      controlTimer = setTimeout(() => {
+        if (!isCancelled) void fetchKuotaControl(false);
+      }, 350);
+    };
+
+    const scheduleSantriRefresh = () => {
+      if (santriTimer) clearTimeout(santriTimer);
+      santriTimer = setTimeout(() => {
+        if (!isCancelled) void refreshSantriQuotaSilent();
+      }, 350);
+    };
+
+    void fetchKuotaControl(true);
+
+    // Pemicu on-demand sekali saat halaman dibuka (cooldown 60 detik, tidak dipanggil dari callback Realtime)
+    void triggerClientExpireCheck();
 
     const channel = supabase
-      .channel(`u_page_kuota_control_${kodeSH}`)
+      .channel(`u_page_kuota_control_${resolvedKodeForQuota}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'konfigurasi_sistem' }, () => {
-        fetchKuotaControl(false);
+        scheduleControlRefresh();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'pembelian_kuota' }, () => {
-        fetchKuotaControl(false);
+        scheduleControlRefresh();
       })
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'peserta_santri', filter: `kode=eq.${resolvedKodeForQuota}` },
+        () => {
+          scheduleSantriRefresh();
+        }
+      )
       .subscribe();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastVisibleSyncAt < 5000) return;
+      lastVisibleSyncAt = now;
+      void refreshSantriQuotaSilent();
+      void fetchKuotaControl(false);
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       isCancelled = true;
+      if (controlTimer) clearTimeout(controlTimer);
+      if (santriTimer) clearTimeout(santriTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       supabase.removeChannel(channel);
     };
-  }, [kodeSH, isTamuUndangan]);
+  }, [resolvedKodeForQuota, isTamuUndangan, isValidFormat]);
 
   const clearAudioFade = () => {
     if (fadeIntervalRef.current) {
@@ -976,6 +1051,7 @@ export default function UndanganWaliPage() {
               onOpenDaftarPeserta={() => setIsDaftarPesertaOpen(true)}
               loadingKuotaControl={loadingKuotaControl}
               kuotaSwitchAktif={kuotaSwitchAktif}
+              paguTotal={paguTotal}
               totalDiverifikasi={totalDiverifikasi}
             />
           </div>

@@ -8,6 +8,7 @@ import NamaLembaga from '@/components/NamaLembaga';
 import GlassCard from '@/components/GlassCard';
 import ScrollReveal from '@/components/ScrollReveal';
 import QuotaSoldOutCardContent from '@/components/public/QuotaSoldOutCardContent';
+import { DEFAULT_PAGU_KUOTA } from '@/lib/kuota-config';
 import { EventCountdownGrid } from './UndanganEffects';
 
 interface UndanganAcaraAndFooterProps {
@@ -16,6 +17,7 @@ interface UndanganAcaraAndFooterProps {
   onOpenDaftarPeserta: () => void;
   loadingKuotaControl: boolean;
   kuotaSwitchAktif: boolean;
+  paguTotal?: number;
   totalDiverifikasi: number;
 }
 
@@ -25,10 +27,11 @@ export default function UndanganAcaraAndFooter({
   onOpenDaftarPeserta,
   loadingKuotaControl,
   kuotaSwitchAktif,
+  paguTotal = DEFAULT_PAGU_KUOTA,
   totalDiverifikasi,
 }: UndanganAcaraAndFooterProps) {
   const shouldReduceMotion = useReducedMotion();
-  const sisaKuota = Math.max(0, 300 - totalDiverifikasi);
+  const sisaKuota = Math.max(0, paguTotal - totalDiverifikasi);
 
   return (
     <>
@@ -132,7 +135,7 @@ export default function UndanganAcaraAndFooter({
                       Pembelian Kuota Tambahan Kursi
                     </h3>
                     <p className="text-[11px] text-stone-500">
-                      Sisa Kuota Pagu: <strong>{sisaKuota} unit</strong> ({totalDiverifikasi}/300 terisi)
+                      Sisa Kuota Pagu: <strong>{sisaKuota} unit</strong> ({totalDiverifikasi}/{paguTotal} terisi)
                     </p>
                   </div>
                 </div>

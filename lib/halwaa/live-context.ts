@@ -1,6 +1,13 @@
 import { store } from '@/lib/mock-data';
 import { supabase } from '@/lib/supabase/client';
 import { getWaliSantriMetrics, getTamuUndanganMetrics } from '@/lib/dashboard-metrics';
+import {
+  ACTIVE_ORDER_STATUSES,
+  DEFAULT_PAGU_KUOTA,
+  PAGU_CONFIG_KEY,
+  computePaguStats,
+  parsePaguFromConfig,
+} from '@/lib/kuota-config';
 
 export function getGolonganUndangan(u: any): 'ISTIMEWA' | 'KEHORMATAN' | 'UMUM' {
   if (u.golongan) {
@@ -148,32 +155,32 @@ export interface KuotaTambahanMetrics {
 
 export async function getKuotaTambahanMetricsLive(): Promise<KuotaTambahanMetrics> {
   try {
-    const { data, error } = await supabase
-      .from('pembelian_kuota')
-      .select('jumlah_kursi, status')
-      .in('status', ['DIVERIFIKASI', 'DITERIMA', 'SETUJU', 'VERIFIED']);
+    const [{ data: paguRow }, { data, error }] = await Promise.all([
+      supabase.from('konfigurasi_sistem').select('value').eq('key', PAGU_CONFIG_KEY).maybeSingle(),
+      supabase
+        .from('pembelian_kuota')
+        .select('jumlah_kursi, status, bukti_url, uploaded_at, locked_until, created_at')
+        .in('status', [...ACTIVE_ORDER_STATUSES]),
+    ]);
 
     if (error) {
       console.error('[Halwaa AI] Error query pembelian_kuota live:', error.message || error);
       throw error;
     }
 
-    const verifiedSum = (data || []).reduce(
-      (acc: number, item: any) => acc + Number(item.jumlah_kursi || item.jumlah || item.jumlah_kuota || 0),
-      0
-    );
-    const sisa = Math.max(0, 300 - verifiedSum);
+    const paguTotal = paguRow ? parsePaguFromConfig(paguRow.value) : DEFAULT_PAGU_KUOTA;
+    const stats = computePaguStats(data || [], paguTotal);
     return {
-      sisa,
-      terjual: verifiedSum,
-      total: 300,
+      sisa: stats.sisaBebas,
+      terjual: stats.terverifikasi,
+      total: stats.paguTotal,
     };
   } catch (err: any) {
     console.error('[Halwaa AI] Exception getKuotaTambahanMetricsLive:', err?.message || err);
     return {
-      sisa: 300,
+      sisa: DEFAULT_PAGU_KUOTA,
       terjual: 0,
-      total: 300,
+      total: DEFAULT_PAGU_KUOTA,
     };
   }
 }

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Eye } from 'lucide-react';
+import { DEFAULT_PAGU_KUOTA } from '@/lib/kuota-config';
 
 export function LaporanTables({
   subtotalSantri,
@@ -11,6 +12,7 @@ export function LaporanTables({
   blokSantri,
   pctSubtotalSantri,
   blokTambahan,
+  paguTambahan = DEFAULT_PAGU_KUOTA,
   subtotalUndangan,
   rowsIstimewa,
   subtotalIstimewa,
@@ -31,6 +33,7 @@ export function LaporanTables({
   blokSantri: any[];
   pctSubtotalSantri: number;
   blokTambahan: any[];
+  paguTambahan?: number;
   subtotalUndangan: { sh: number; l: number; p: number; total: number; kuota: number };
   rowsIstimewa: any[];
   subtotalIstimewa: { sh: number; l: number; p: number; total: number; kuota: number };
@@ -175,10 +178,10 @@ export function LaporanTables({
         </div>
       </div>
 
-      {/* TABEL BLOK 2: KUOTA TAMBAHAN (300) */}
+      {/* TABEL BLOK 2: KUOTA TAMBAHAN DINAMIS */}
       <div className="space-y-2">
         <div className="font-serif font-black text-xs text-[#0A192F] uppercase tracking-wide bg-[#E0F2FE]/90 p-2.5 rounded-xl border border-[#1D4ED8]/60 flex items-center justify-between shadow-2xs">
-          <span>BLOK 2: KUOTA TAMBAHAN (300)</span>
+          <span>BLOK 2: KUOTA TAMBAHAN ({paguTambahan})</span>
           <span className="text-[11px] font-normal normal-case text-[#1D4ED8] no-print">
             💡 Klik baris untuk melihat rincian pemesan yang sudah absen
           </span>

@@ -438,6 +438,11 @@ export default function AuditLogPage() {
           'PERBARUI_BUKTI_KUOTA',
           'UNDUH_BUKTI_KUOTA',
           'HAPUS_KUOTA_TAMBAHAN',
+          'UBAH_PAGU_KUOTA',
+          'BATAL_MANDIRI_KUOTA',
+          'BATALKAN_KUOTA',
+          'KURANGI_KUOTA_SEBAGIAN',
+          'SELESAIKAN_REFUND_KUOTA',
         ].includes(log.aksi)
       )
         return false;
@@ -521,9 +526,26 @@ export default function AuditLogPage() {
       case 'REFUND_KUOTA':
       case 'KEDALUWARSA_KUOTA':
       case 'HAPUS_KUOTA_TAMBAHAN':
+      case 'BATAL_MANDIRI_KUOTA':
+      case 'BATALKAN_KUOTA':
+      case 'KURANGI_KUOTA_SEBAGIAN':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-rose-100 text-rose-900 border border-rose-300">
             <XCircle className="w-3 h-3 text-rose-700" />
+            <span>{aksi}</span>
+          </span>
+        );
+      case 'SELESAIKAN_REFUND_KUOTA':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-blue-100 text-blue-900 border border-blue-300">
+            <CheckCircle2 className="w-3 h-3 text-blue-700" />
+            <span>{aksi}</span>
+          </span>
+        );
+      case 'UBAH_PAGU_KUOTA':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-purple-100 text-purple-900 border border-purple-300">
+            <RefreshCw className="w-3 h-3 text-purple-700" />
             <span>{aksi}</span>
           </span>
         );
@@ -750,6 +772,12 @@ export default function AuditLogPage() {
                 <option value="VERIFIKASI_KUOTA">VERIFIKASI_KUOTA</option>
                 <option value="PERBARUI_BUKTI_KUOTA">PERBARUI_BUKTI_KUOTA</option>
                 <option value="UNDUH_BUKTI_KUOTA">UNDUH_BUKTI_KUOTA</option>
+                <option value="UBAH_PAGU_KUOTA">UBAH_PAGU_KUOTA</option>
+                <option value="BATAL_MANDIRI_KUOTA">BATAL_MANDIRI_KUOTA</option>
+                <option value="BATALKAN_KUOTA">BATALKAN_KUOTA</option>
+                <option value="KURANGI_KUOTA_SEBAGIAN">KURANGI_KUOTA_SEBAGIAN</option>
+                <option value="SELESAIKAN_REFUND_KUOTA">SELESAIKAN_REFUND_KUOTA</option>
+                <option value="KEDALUWARSA_KUOTA">KEDALUWARSA_KUOTA</option>
                 <option value="HAPUS_KUOTA_TAMBAHAN">HAPUS_KUOTA_TAMBAHAN</option>
                 <option value="TOLAK_KUOTA">TOLAK_KUOTA</option>
                 <option value="TOGGLE_KUOTA_SWITCH">TOGGLE_KUOTA_SWITCH</option>

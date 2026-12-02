@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase/client';
 import { getWarnaTiketUndangan, getWarnaTiketSantri } from '@/lib/types';
+import { DEFAULT_PAGU_KUOTA, PAGU_CONFIG_KEY, parsePaguFromConfig } from '@/lib/kuota-config';
 import * as XLSX from 'xlsx';
 
 // Definisikan 20 Rincian Sub-Kategori Tamu Undangan (Blok 3) Terkelompok Berdasarkan 3 Kategori Utama
@@ -226,11 +227,14 @@ export function deduplicateMergedRecords(list: any[]): any[] {
 }
 
 export async function fetchLaporanDataFromSupabase() {
-  const [resSantri, resTamu, resLogs] = await Promise.all([
+  const [resSantri, resTamu, resLogs, resPagu] = await Promise.all([
     supabase.from('peserta_santri').select('*').order('created_at', { ascending: false }),
     supabase.from('tamu_undangan').select('*').order('created_at', { ascending: false }),
     supabase.from('presensi_log').select('*').order('created_at', { ascending: false }),
+    supabase.from('konfigurasi_sistem').select('value').eq('key', PAGU_CONFIG_KEY).maybeSingle(),
   ]);
+
+  const paguTambahan = resPagu.data ? parsePaguFromConfig(resPagu.data.value) : DEFAULT_PAGU_KUOTA;
 
   const rawSantri = resSantri.data || [];
   const rawTamu = resTamu.data || [];
@@ -304,13 +308,14 @@ export async function fetchLaporanDataFromSupabase() {
 
   const presensiLogs = resLogs.data || [];
 
-  return { santriList, tamuList, presensiLogs };
+  return { santriList, tamuList, presensiLogs, paguTambahan };
 }
 
 export function computeLaporanThreeBlocks(
   santriList: any[],
   tamuList: any[],
-  presensiLogs: any[]
+  presensiLogs: any[],
+  paguTambahan: number = DEFAULT_PAGU_KUOTA
 ) {
   // Anti Double-Counting: Filter & Dedup data peserta yang memiliki merged_group_id
   // Alokasikan hanya 1 kali ke kategori dengan skor prioritas tertinggi.
@@ -406,15 +411,15 @@ export function computeLaporanThreeBlocks(
   const blokTambahan = [
     {
       no: 15,
-      kategori: 'Kuota Tambahan (300)',
+      kategori: `Kuota Tambahan (${paguTambahan})`,
       sh: tambahanSh,
       l: tambahanHadirL,
       p: tambahanHadirP,
       total: tambahanHadirTotal,
-      kuota: tambahanKuota > 0 ? tambahanKuota : 300,
+      kuota: tambahanKuota > 0 ? tambahanKuota : paguTambahan,
       pct:
-        (tambahanKuota > 0 ? tambahanKuota : 300) > 0
-          ? Math.round((tambahanHadirTotal / (tambahanKuota > 0 ? tambahanKuota : 300)) * 1000) / 10
+        (tambahanKuota > 0 ? tambahanKuota : paguTambahan) > 0
+          ? Math.round((tambahanHadirTotal / (tambahanKuota > 0 ? tambahanKuota : paguTambahan)) * 1000) / 10
           : 0,
       warna: 'Biru',
     },
@@ -554,7 +559,8 @@ export function exportLaporanRekapExcel(
   blokTambahan: any[],
   blokUndangan: any[],
   subtotalUndangan: any,
-  pctSubtotalUndangan: number
+  pctSubtotalUndangan: number,
+  paguTambahan: number = DEFAULT_PAGU_KUOTA
 ) {
   const dataForExport = [
     ['LEMBAR REKAPITULASI PRESENSI HAUL & HAFLAH 1448 H / 2027 M'],
@@ -566,7 +572,7 @@ export function exportLaporanRekapExcel(
     ...blokSantri.map((r) => [r.no, 'Wali Santri Shohibul Hajat', r.kategori, r.warna || '', r.sh, r.l, r.p, r.total, r.kuota, `${r.pct}%`]),
     ['', '', `SUBTOTAL WALI SANTRI SHOHIBUL HAJAT (${subtotalSantri.sh} SANTRI)`, '', subtotalSantri.sh, subtotalSantri.l, subtotalSantri.p, subtotalSantri.total, subtotalSantri.kuota, `${pctSubtotalSantri}%`],
     [],
-    ['-- BLOK 2: KUOTA TAMBAHAN (300) --'],
+    [`-- BLOK 2: KUOTA TAMBAHAN (${paguTambahan}) --`],
     ...blokTambahan.map((r) => [r.no, 'Kuota Tambahan', r.kategori, r.warna || '', r.sh, r.l, r.p, r.total, r.kuota, `${r.pct}%`]),
     [],
     ['-- BLOK 3: TAMU UNDANGAN (TERKELOMPOK KATEGORI UTAMA) --'],
